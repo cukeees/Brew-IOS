@@ -4,11 +4,12 @@ struct Song: Identifiable, Decodable {
     struct Meta: Decodable { let title, artist, album: String?; let lyricsOffset: Double?
         var albumArtist: String? = nil
         var genre: String? = nil
+        var disc: Int? = nil
         var track: Int? = nil
         var videoOffset: Double? = nil
         var duration: Double? = nil
         var year: String? = nil
-        enum CodingKeys: String, CodingKey { case title, artist, album, lyricsOffset, albumArtist, genre, track, trackNo, videoOffset, duration, year }
+        enum CodingKeys: String, CodingKey { case title, artist, album, lyricsOffset, albumArtist, genre, discNo, track, trackNo, videoOffset, duration, year }
         init(title: String?, artist: String?, album: String?, lyricsOffset: Double?) {
             self.title = title; self.artist = artist; self.album = album; self.lyricsOffset = lyricsOffset
         }
@@ -18,9 +19,17 @@ struct Song: Identifiable, Decodable {
                       album: try? c.decode(String.self, forKey: .album), lyricsOffset: try? c.decode(Double.self, forKey: .lyricsOffset))
             genre = try? c.decode(String.self, forKey: .genre)
             albumArtist = try? c.decode(String.self, forKey: .albumArtist)
-            track = (try? c.decode(Int.self,forKey:.trackNo)) ?? (try? c.decode(Int.self,forKey:.track))
+            func number(_ key:CodingKeys) -> Int? {
+                if let n = try? c.decode(Int.self,forKey:key), n > 0 { return n }
+                guard let raw = try? c.decode(String.self,forKey:key),
+                      let n = Int(raw.trimmingCharacters(in:.whitespaces).prefix(while:{ $0.isNumber })), n > 0 else { return nil }
+                return n
+            }
+            disc = number(.discNo)
+            track = number(.trackNo) ?? number(.track)
             videoOffset = try? c.decode(Double.self,forKey:.videoOffset)
             duration = try? c.decode(Double.self,forKey:.duration)
+            if duration == nil, let raw = try? c.decode(String.self,forKey:.duration), let d = Double(raw), d.isFinite { duration = d }
             year = try? c.decode(String.self,forKey:.year)
             if let n = try? c.decode(Int.self,forKey:.year) { year = String(n) }
         }
@@ -34,11 +43,19 @@ struct Song: Identifiable, Decodable {
     var hasLyrics: Bool? = nil
     var title: String { m.title ?? "Untitled" }
     var artist: String { m.artist ?? "Unknown artist" }
+    var leadArtist:String {
+        let tag = m.albumArtist?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+        let value = tag.isEmpty ? artist : tag
+        if value.lowercased().hasPrefix("them & i") { return "Them & I" }
+        let sep = value.range(of:#"(?i)[,;]|\s+(?:/|&|\+|x|with|\(?feat(?:uring)?\.?|ft\.?)\s+"#,options:.regularExpression)
+        let first = String(value[..<(sep?.lowerBound ?? value.endIndex)]).trimmingCharacters(in:.whitespaces)
+        return first.isEmpty ? artist : first
+    }
     var art: URL? { cover.map { API.root.appendingPathComponent("m/c/" + $0 + ".t") } }
 }
 struct Mix: Decodable, Identifiable { let id, name: String; let ids: [String] }
 struct Library: Decodable {
-    struct Account: Decodable { let name: String; let kind: String? }
+    struct Account: Decodable { let name: String; let kind: String?; let id:Int? }
     let me: Account?
     struct Status: Decodable {
         let id: String
@@ -129,14 +146,25 @@ struct Catalog {
             counts[$0] == counts[$1] ? $0 < $1 : counts[$0,default:0] > counts[$1,default:0]
         }.prefix(6))
         let groups = Dictionary(grouping: songs.filter { !($0.m.album ?? "").isEmpty }) {
-            (($0.m.album ?? "") + "|" + ($0.m.albumArtist ?? $0.artist)).lowercased()
+            (($0.m.album ?? "").trimmingCharacters(in:.whitespaces) + "|" + $0.leadArtist).folding(options:[.caseInsensitive,.diacriticInsensitive],locale:.current)
         }
         for (key, tracks) in groups where tracks.count >= 2 {
             guard let first = tracks.first, let name = first.m.album else { continue }
-            let ordered = tracks.sorted { ($0.m.track ?? 0) < ($1.m.track ?? 0) }
-            albums.append(CollectionCard(id:"album:"+key, name:name, subtitle:first.m.albumArtist ?? first.artist, tracks:ordered))
+            let ordered = tracks.sorted { a,b in
+                let da = a.m.disc ?? 1, db = b.m.disc ?? 1
+                if da != db { return da < db }
+                let na = a.m.track ?? Int.max, nb = b.m.track ?? Int.max
+                if na != nb { return na < nb }
+                let order = a.title.localizedStandardCompare(b.title)
+                return order == .orderedSame ? a.id < b.id : order == .orderedAscending
+            }
+            albums.append(CollectionCard(id:"album:"+key, name:name, subtitle:first.leadArtist, tracks:ordered))
         }
-        albums.sort { ($0.tracks.map { $0.addedAt ?? 0 }.max() ?? 0) > ($1.tracks.map { $0.addedAt ?? 0 }.max() ?? 0) }
+        albums.sort { a,b in
+            let x = a.tracks.compactMap { $0.addedAt }.max() ?? 0
+            let y = b.tracks.compactMap { $0.addedAt }.max() ?? 0
+            return x == y ? a.id < b.id : x > y
+        }
         for (key, tracks) in Dictionary(grouping:songs, by:{ $0.artist.lowercased() }) {
             artists.append(CollectionCard(id:"artist:"+key, name:tracks[0].artist, subtitle:CollectionCard.count(tracks.count), tracks:tracks))
         }

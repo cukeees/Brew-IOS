@@ -59,15 +59,15 @@ struct SongFlash:View {
             }.transition(.opacity)
             .task {
                 let text = String(song.title.prefix(48))
-                let delay = min(40,650/max(1,text.count))
+                let delay = min(22,320/max(1,text.count))
                 for c in text {
                     guard !Task.isCancelled else { return }
                     title.append(c)
                     try? await Task.sleep(for:.milliseconds(delay))
                 }
-                try? await Task.sleep(for:.milliseconds(470))
-                withAnimation(.easeInOut(duration:0.44)) { progress = 1 }
-                try? await Task.sleep(for:.milliseconds(435))
+                try? await Task.sleep(for:.milliseconds(160))
+                withAnimation(.easeInOut(duration:0.31)) { progress = 1 }
+                try? await Task.sleep(for:.milliseconds(320))
                 done = true
             }.allowsHitTesting(false).accessibilityHidden(true)
         }
@@ -99,7 +99,7 @@ struct Sleeve:View {
                 .blur(radius:card.round && !shown ? 12 : 0)
                 .scaleEffect(shown ? 1 : 0.87)
         }.frame(width:record ? 149 : 114,height:114,alignment:.leading)
-        .onAppear { withAnimation(reduce || !intros ? nil : .snappy(duration:0.62)) { shown = true } }
+        .onAppear { withAnimation(reduce || !intros ? nil : .snappy(duration:0.4)) { shown = true } }
     }
 }
 
@@ -109,27 +109,31 @@ struct Rise:ViewModifier {
     @Environment(\.accessibilityReduceMotion) var reduce
     @AppStorage("brewIntros") var intros = true
     func body(content:Content) -> some View {
-        content.opacity(ready ? 1 : 0).offset(y:ready ? 0 : 14)
+        content.opacity(ready || reduce || !intros ? 1 : 0.65).offset(y:ready || reduce || !intros ? 0 : 7)
             .onAppear {
                 let animate = !reduce && intros && index < 10
-                withAnimation(animate ? .easeOut(duration:0.32).delay(Double(index)*0.055) : nil) { ready = true }
+                withAnimation(animate ? .easeOut(duration:0.21).delay(Double(index)*0.012) : nil) { ready = true }
             }
     }
 }
 
 struct BrewExtras:View {
+    @EnvironmentObject private var p:Player
     @AppStorage("interfaceSounds") var sounds = true
     @AppStorage("fallingSky") var sky = true
     @AppStorage("seasonDecor") var seasons = true
     @AppStorage("musicBear") var bear = true
     @AppStorage("brewIntros") var intros = true
     @AppStorage("brewVideo") var video = true
-    @AppStorage("brewSpectrum") var spectrum = true
-    @AppStorage("audioAnalysis") var analysis = true
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
             Text("Sounds & motion").font(.brew(20,"ExtraBold"))
             VStack(alignment:.leading,spacing:12) {
+                Picker("Crossfade",selection:$p.crossfade) {
+                    Text("Off").tag(0)
+                    ForEach([1,2,3,4,6],id:\.self) { n in Text("\(n) seconds").tag(n) }
+                }.pickerStyle(.menu)
+                Text("Blends into the next song at normal speed. Turn off for continuous albums.").font(.brew(13)).foregroundStyle(Color.latte)
                 Toggle("Interface sounds",isOn:$sounds)
                 Text("Soft taps and chimes while music is paused.").font(.brew(13)).foregroundStyle(Color.latte)
                 Toggle("Opening animations",isOn:$intros)
@@ -137,9 +141,6 @@ struct BrewExtras:View {
                 Toggle("Seasonal decorations",isOn:$seasons)
                 Toggle("Music bear",isOn:$bear)
                 Group {
-                Toggle("Music analysis",isOn:$analysis)
-                Text("Applies from the next track. Powers the visualizer and bass effects.").font(.brew(13)).foregroundStyle(Color.latte)
-                Toggle("Sound visualizer",isOn:$spectrum).disabled(!analysis)
                 Toggle("Play linked music videos",isOn:$video)
                 Text("Videos use extra data. Switch back to the cover from the player.").font(.brew(13)).foregroundStyle(Color.latte)
                 }
@@ -164,7 +165,7 @@ struct ArtistReveal:View {
                 for _ in name.prefix(36) {
                     if Task.isCancelled { return }
                     count += 1
-                    try? await Task.sleep(for:.milliseconds(32))
+                    try? await Task.sleep(for:.milliseconds(15))
                 }
                 count = name.count
             }

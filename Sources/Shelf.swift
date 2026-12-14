@@ -61,7 +61,7 @@ struct Shelf: View {
                 .refreshable { await p.refresh() }
             if let t = p.current { mini(t).transition(.move(edge:.bottom).combined(with:.opacity)) }
             bar
-        }.animation(.snappy(duration:0.25),value:p.current != nil).buttonStyle(.plain).background { ambient }
+        }.animation(.snappy(duration:0.25),value:p.current != nil).buttonStyle(BrewPress()).background { ambient }
         .overlay(alignment:.top) { Garland().offset(y:-8) }
     }
     var body:some View {
@@ -101,7 +101,7 @@ struct Shelf: View {
         }
         .onChange(of:expanded) { flash = nil }
         .onChange(of:intros) { flash = nil }
-        .animation(reduce ? nil : .easeOut(duration:0.22),value:detail?.id ?? tab.rawValue)
+        .animation(reduce ? nil : .easeOut(duration:0.16),value:detail?.id ?? tab.rawValue)
         .fullScreenCover(isPresented:$expanded,onDismiss:{ p.showLyrics = false }) { NowPlaying().environmentObject(p) }
         .onChange(of:p.route,initial:true) { handleRoute() }
         .onAppear {
@@ -145,7 +145,7 @@ struct Shelf: View {
             Text(tab == .home ? greeting : tab.rawValue.capitalized).font(.brew(28,"ExtraBold")).tracking(-0.55).lineLimit(1).minimumScaleFactor(0.7)
             Spacer()
             if tab == .home || tab == .library {
-                MusicBear(playing:p.playing)
+                BearPick()
                 Button { tab = .settings } label: {
                     Text(String(p.name.prefix(1)).uppercased()).font(.brew(16,"ExtraBold")).foregroundStyle(Color.pale)
                         .frame(width:36,height:36).background(Color.mocha,in:Circle())
@@ -161,7 +161,7 @@ struct Shelf: View {
                     tab = item
                 } label: {
                     VStack(spacing:3) {
-                        Glyph(item.rawValue).foregroundStyle(tab == item ? Color.rose : .faded)
+                        Glyph(item.rawValue).symbolEffect(.bounce,value:!reduce && tab == item).foregroundStyle(tab == item ? Color.rose : .faded)
                         Text(item.rawValue.capitalized).font(.brew(11)).foregroundStyle(tab == item ? Color.cream : .faded)
                     }.frame(maxWidth:.infinity).frame(height:62).contentShape(Rectangle())
                     .background {
@@ -233,6 +233,7 @@ struct Shelf: View {
         } else {
             quickGrid
             historyShelf(recent)
+            Rediscover()
             newSongs
             collectionShelves
         }
@@ -320,7 +321,7 @@ struct Shelf: View {
                     }.disabled(card.tracks.isEmpty)
                 }
             }
-            SongRows(tracks:card.tracks,label:card.name,entrance:true)
+            SongRows(tracks:card.tracks,label:card.name,entrance:true,numbered:card.id.hasPrefix("album:"))
         }
     }
     var upload:some View {

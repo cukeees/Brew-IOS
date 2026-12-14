@@ -52,21 +52,32 @@ import MediaPlayer
     @Published var playing = false
     @Published var queue = [Song]()
     @Published var index = 0
-    private let audio = AVQueuePlayer()
+    private var audio = AVQueuePlayer()
     var isRunning:Bool { audio.rate != 0 }
     var mobileVideos = Set<String>()
     @Published var celebration = 0
-    private weak var monitored:AVPlayerItem?
-    private func monitor(_ item:AVPlayerItem) {
-        guard UserDefaults.standard.object(forKey:"audioAnalysis") as? Bool != false else { return }
-        guard monitored !== item else { return }
-        monitored = item
-        Task { [weak self, weak item] in
-            guard let asset = item?.asset,
-                  let tracks = try? await asset.loadTracks(withMediaType:.audio),
-                  let first = tracks.first, let item, self?.audio.currentItem === item else { return }
-            BrewMonitor(item,first)
+    private(set) var accountID:Int?
+    @Published private(set) var sleepUntil:Date?
+    private var sleepTask:Task<Void,Never>?
+    func sleepTimer(_ minutes:Int?) {
+        sleepTask?.cancel()
+        sleepUntil = nil
+        guard let minutes else { return }
+        let interval = minutes * 60
+        sleepUntil = Date().addingTimeInterval(Double(interval))
+        sleepTask = Task { [weak self] in
+            do { try await Task.sleep(for:.seconds(interval)) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.sleepUntil = nil
+            self.stopBlend()
+            self.audio.pause()
+            self.playing = false
+            self.publish()
         }
+    }
+    var lyricTime:Double {
+        let value = audio.currentTime().seconds
+        return value.isFinite ? max(0,value) : seconds
     }
     private var observer: NSKeyValueObservation?
     private var clock: Any?
@@ -94,13 +105,16 @@ import MediaPlayer
         signedIn = true
     }
     #endif
-    init() {
+    private func observeAudio() {
         observer = audio.observe(\.currentItem, options:[.new]) { [weak self] _,_ in
             Task { @MainActor in self?.syncItem() }
         }
         clock = audio.addPeriodicTimeObserver(forInterval:CMTime(seconds:0.1,preferredTimescale:600),queue:.main) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
+    }
+    init() {
+        observeAudio()
         NotificationCenter.default.addObserver(forName:.AVPlayerItemDidPlayToEndTime,object:nil,queue:.main) { [weak self] note in
             guard let item = note.object as? AVPlayerItem else { return }
             Task { @MainActor in
@@ -120,7 +134,7 @@ import MediaPlayer
             return .success
         }
         rc.playCommand.addTarget { [weak self] _ in Task { @MainActor in self?.resume() }; return .success }
-        rc.pauseCommand.addTarget { [weak self] _ in Task { @MainActor in self?.audio.pause() }; return .success }
+        rc.pauseCommand.addTarget { [weak self] _ in Task { @MainActor in self?.stopBlend(); self?.audio.pause() }; return .success }
         rc.nextTrackCommand.addTarget { [weak self] _ in Task { @MainActor in self?.next() }; return .success }
         rc.previousTrackCommand.addTarget { [weak self] _ in Task { @MainActor in self?.previous() }; return .success }
     }
@@ -138,6 +152,7 @@ import MediaPlayer
             mobileVideos = Set(data.vm ?? [])
             installTracks(data.tracks)
             changeCursor = max(changeCursor, data.tracks.compactMap { $0.updated }.max() ?? 0)
+            accountID = data.me?.id
             name = data.me?.name ?? "Brew"
             guest = data.me?.kind == "biscuit"
             var dates = [String:Double](), counts = [String:Int](), hearts = [String:Double]()
@@ -157,6 +172,8 @@ import MediaPlayer
         }
     }
     func reset() {
+        stopBlend()
+        sleepTimer(nil); accountID = nil
         session = UUID(); changeCursor = 0; showLyrics = false; route = nil
         signedIn = false
         mobileVideos.removeAll()
@@ -195,6 +212,7 @@ import MediaPlayer
         jump = max(0,position)
     }
     func changeSpeed(_ value:Float) {
+        stopBlend()
         speed = value
         audio.defaultRate = value
         if audio.rate > 0 { audio.rate = value }
@@ -213,6 +231,7 @@ import MediaPlayer
         reloadUpcoming()
     }
     private func reloadUpcoming() {
+        stopBlend()
         guard let item = audio.currentItem else { return }
         for other in audio.items().dropFirst() { audio.remove(other) }
         items = [ObjectIdentifier(item):index]
@@ -237,16 +256,27 @@ import MediaPlayer
         reloadUpcoming()
     }
     func cycleRepeat() {
+        stopBlend()
         repeatMode = (repeatMode+1)%3
         audio.actionAtItemEnd = repeatMode == 1 ? .pause : .advance
     }
     func start(_ tracks:[Song], at i:Int) {
+        stopBlend()
         guard tracks.indices.contains(i) else { return }
         do {
             let s = AVAudioSession.sharedInstance()
             try s.setCategory(.playback)
             try s.setActive(true)
         } catch { message = error.localizedDescription; return }
+        let reuseNext = i == index+1 && tracks.indices.contains(i) && queue.indices.contains(i)
+            && tracks[i].id == queue[i].id && audio.items().count > 1
+        if reuseNext {
+            audio.advanceToNextItem()
+            index = i; queue = tracks; current = tracks[i]
+            seconds = 0; duration = 0; jump = 0; heard = 0; lastTime = 0; counted = false
+            reloadUpcoming(); BrewSounds.shared.stop(); audio.play(); publish()
+            return
+        }
         audio.pause(); audio.removeAllItems(); items.removeAll()
         jump = 0; heard = 0; lastTime = 0; counted = false
         queue = tracks; index = i; current = tracks[i]; seconds = 0; duration = 0
@@ -267,18 +297,25 @@ import MediaPlayer
             }
             let asset = AVURLAsset(url:url,options:[AVURLAssetHTTPCookiesKey:cookies])
             let item = AVPlayerItem(asset:asset)
-            item.preferredForwardBufferDuration = 6
+            // Leave buffering to AVQueuePlayer and prepare the next asset while playing.
+            item.preferredForwardBufferDuration = 0
+            if i == index+1 {
+                Task { [weak item] in
+                    guard let asset = item?.asset else { return }
+                    _ = try? await asset.load(.isPlayable)
+                }
+            }
             items[ObjectIdentifier(item)] = i
             audio.insert(item,after:audio.items().last)
         }
     }
     func syncItem() {
         guard let item = audio.currentItem, let i = items[ObjectIdentifier(item)] else {
-            playing = false; publish(); return
+            stopBlend(); playing = false; publish(); return
         }
-        monitor(item)
+
         items = items.filter { $0.value >= i }
-        if index != i { heard = 0; lastTime = 0; counted = false; jump = 0 }
+        if index != i { stopBlend(); heard = 0; lastTime = 0; counted = false; jump = 0 }
         guard queue.indices.contains(i) else { return }
         if index != i || current?.id != queue[i].id {
             index = i; current = queue[i]; seconds = 0; duration = 0
@@ -291,7 +328,7 @@ import MediaPlayer
         guard let item = audio.currentItem else { return }
         if item.status == .failed {
             let error = item.error?.localizedDescription ?? "Couldn't play this track."
-            audio.removeAllItems(); message = error; return
+            stopBlend(); audio.removeAllItems(); message = error; return
         }
         guard items[ObjectIdentifier(item)] == index else { return }
         let time = item.currentTime().seconds
@@ -302,12 +339,107 @@ import MediaPlayer
         }
         let length = item.duration.seconds
         if length.isFinite && length > 0 && duration != length { duration = length; publish() }
-        if jump > 0 && duration > 0 { let t = jump; jump = 0; seek(t) }
+        if jump > 0 && duration > 0 { let t = jump; jump = 0; seek(t); return }
         if !counted, duration > 0, heard >= min(30,duration / 2), let id = current?.id {
             counted = true
             let now = Date().timeIntervalSince1970 * 1000
             recent[id] = now; plays[id,default:0] += 1
             if !preview { Task { _ = try? await API.call("/api/play",["id":id,"at":now]) } }
+        }
+        if active { prepareBlend() }
+        else if outgoing != nil || incoming != nil { stopBlend() }
+    }
+
+    // Prepare a separate muted item from the queued asset. Keep the original queue
+    // untouched until playback on the new player has actually advanced.
+    @Published var crossfade = UserDefaults.standard.object(forKey:"brewFadeSeconds") as? Int ?? 2 {
+        didSet {
+            UserDefaults.standard.set(crossfade,forKey:"brewFadeSeconds")
+            stopBlend()
+        }
+    }
+    private var incoming:AVQueuePlayer?
+    private weak var preparedFor:AVPlayerItem?
+    private var outgoing:AVQueuePlayer?
+    private var fadeTask:Task<Void,Never>?
+    private func stopBlend() {
+        fadeTask?.cancel()
+        fadeTask = nil
+        incoming?.pause()
+        incoming = nil
+        preparedFor = nil
+        outgoing?.pause()
+        outgoing = nil
+        audio.volume = 1
+    }
+    private func prepareBlend() {
+        guard outgoing == nil else { return }
+        let remaining = duration-lyricTime
+        let length = Double(crossfade)
+        guard audio.timeControlStatus == .playing, length > 0, speed == 1, repeatMode != 1, duration > max(10,length*2),
+              remaining > 0.12, remaining <= length+5, !audio.isExternalPlaybackActive,
+              queue.indices.contains(index+1), let next = audio.items().dropFirst().first,
+              items[ObjectIdentifier(next)] == index+1 else {
+            if incoming != nil { stopBlend() }
+            return
+        }
+        if preparedFor !== next {
+            stopBlend()
+            let copy = AVPlayerItem(asset:next.asset)
+            let candidate = AVQueuePlayer(items:[copy])
+            candidate.volume = 0
+            candidate.automaticallyWaitsToMinimizeStalling = false
+            incoming = candidate
+            preparedFor = next
+        }
+        guard remaining <= length, let candidate = incoming,
+              candidate.currentItem?.status == .readyToPlay else { return }
+        if candidate.rate == 0 {
+            candidate.play()
+            Task { [weak self,weak candidate] in
+                for _ in 0..<9 {
+                    try? await Task.sleep(for:.milliseconds(10))
+                    guard let self, let candidate, self.incoming === candidate,
+                          self.audio.timeControlStatus == .playing, candidate.rate > 0 else { return }
+                    if candidate.timeControlStatus == .playing {
+                        self.prepareBlend()
+                        return
+                    }
+                }
+            }
+            return
+        }
+        guard candidate.timeControlStatus == .playing, let item = candidate.currentItem,
+              candidate.currentTime().seconds > 0 else { return }
+
+        let old = audio
+        observer?.invalidate()
+        if let clock { old.removeTimeObserver(clock) }
+        old.actionAtItemEnd = .pause
+        for unused in old.items().dropFirst() { old.remove(unused) }
+        outgoing = old
+        incoming = nil
+        preparedFor = nil
+        audio = candidate
+        audio.automaticallyWaitsToMinimizeStalling = true
+        items = [ObjectIdentifier(item):index+1]
+        index += 1
+        current = queue[index]
+        seconds = 0; duration = 0; jump = 0; heard = 0; lastTime = 0; counted = false
+        observeAudio()
+        fill()
+        publish()
+        let started = ProcessInfo.processInfo.systemUptime
+        fadeTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, let old = self.outgoing else { return }
+                let elapsed = ProcessInfo.processInfo.systemUptime - started
+                let mix = min(1,elapsed/remaining)
+                self.audio.volume = Float(sin(mix * .pi / 2))
+                old.volume = Float(cos(mix * .pi / 2))
+                if mix >= 1 || self.audio.rate == 0 { self.stopBlend(); return }
+                do { try await Task.sleep(for:.milliseconds(20)) } catch { return }
+            }
         }
     }
     func publish() {
@@ -322,6 +454,7 @@ import MediaPlayer
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
     func seek(_ time:Double) {
+        stopBlend()
         guard time.isFinite else { return }
         let target = max(0, duration > 0 ? min(time, duration) : time)
         seconds = target
@@ -330,17 +463,20 @@ import MediaPlayer
         publish()
     }
     func toggle() {
+        stopBlend()
         if audio.currentItem == nil { start(queue,at:index) }
         else if audio.rate > 0 { audio.pause() } else { BrewSounds.shared.stop(); audio.play() }
         playing = audio.rate > 0; publish()
     }
     func next() {
+        stopBlend()
         if index+1 < queue.count {
             if audio.items().count > 1 { audio.advanceToNextItem(); syncItem(); BrewSounds.shared.stop(); audio.play() }
             else { start(queue,at:index+1) }
         } else if repeatMode == 2 { start(queue,at:0) }
     }
     func previous() {
+        stopBlend()
         if seconds > 3 || index == 0 { seek(0) }
         else { start(queue,at:index-1) }
     }

@@ -41,6 +41,8 @@ jobs:
         run: |
           set -euo pipefail
           xcodebuild -version
+          xcrun swiftc -swift-version 5 Sources/Library.swift Sources/Listening.swift Tests/ListeningTests.swift -o "$RUNNER_TEMP/brew-tests"
+          "$RUNNER_TEMP/brew-tests"
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           mkdir -p "$RUNNER_TEMP/brew"
       - name: Verify Apple profile and signing identity

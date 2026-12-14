@@ -39,7 +39,7 @@ struct Cover: View {
                 LinearGradient(colors:[.rose,Color(brew:0x6b3a52)],startPoint:.topLeading,endPoint:.bottomTrailing)
                 GeometryReader { g in Glyph("heartFill",g.size.width*0.4).foregroundStyle(.white).frame(maxWidth:.infinity,maxHeight:.infinity) }
             } else if let song {
-                AsyncImage(url:large ? song.cover.map { API.root.appendingPathComponent("m/c/"+$0) } : song.art) { phase in
+                AsyncImage(url:large ? song.cover.map { API.root.appendingPathComponent("m/c/"+$0) } : song.art,transaction:Transaction(animation:.easeOut(duration:0.16))) { phase in
                     if let image = phase.image { image.resizable().scaledToFill() }
                     else {
                         CoverFallback(song:song)
@@ -106,12 +106,17 @@ struct SongRows: View {
     let tracks:[Song]
     let label:String
     var entrance = false
+    var numbered = false
     var body: some View {
         LazyVStack(spacing:0) {
             ForEach(tracks.indices,id:\.self) { i in
                 let t = tracks[i]
                 HStack(spacing:4) {
                     Button { p.begin(tracks,at:i,from:label) } label: {
+                        if numbered {
+                            Text(String(t.m.track ?? i+1)).font(.brew(12)).monospacedDigit()
+                                .frame(minWidth:18).foregroundStyle(Color.latte)
+                        }
                         TrackLabel(song:t,active:p.current?.id == t.id)
                     }
                     if p.current?.id == t.id { Meter(playing:p.playing) }

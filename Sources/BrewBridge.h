@@ -1,5 +1,1 @@
-#include <stdbool.h>
-#import <AVFoundation/AVFoundation.h>
-void BrewMonitor(AVPlayerItem * _Nonnull item, AVAssetTrack * _Nonnull track);
-float BrewLevel(int index);
-void BrewListening(bool enabled);
+// Retired in 0.5.0. Overlay replaces the previous audio analyzer.

@@ -43,6 +43,16 @@ struct LibraryPage:View {
     @Binding var category:String
     let playlists:[CollectionCard]
     @Binding var detail:CollectionCard?
+    @AppStorage("brewAlbumSort") private var albumSort = "Recently added"
+    private var albums:[CollectionCard] {
+        let list = p.catalog.albums
+        switch albumSort {
+        case "A–Z": return list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case "Artist": return list.sorted { $0.subtitle.localizedStandardCompare($1.subtitle) == .orderedAscending }
+        case "Release year": return list.sorted { ($0.tracks.first?.m.year ?? "") > ($1.tracks.first?.m.year ?? "") }
+        default: return list
+        }
+    }
     @AppStorage("brewSongSort") private var sort = "Recently added"
     @State private var creating = false
     @State private var title = ""
@@ -100,7 +110,17 @@ struct LibraryPage:View {
             }
             SongRows(tracks:tracks,label:"Songs")
         } else {
-            let cards = category == "Artists" ? p.catalog.artists : p.catalog.albums
+            if category == "Albums" {
+                Menu {
+                    Picker("Album order",selection:$albumSort) {
+                        ForEach(["Recently added","A–Z","Artist","Release year"],id:\.self) { Text($0) }
+                    }
+                } label: {
+                    Label(albumSort,systemImage:"arrow.up.arrow.down").font(.brew(13)).foregroundStyle(Color.pale)
+                        .frame(height:40)
+                }
+            }
+            let cards = category == "Artists" ? p.catalog.artists : albums
             if cards.isEmpty { Text("No \(category.lowercased()) yet").foregroundStyle(Color.latte) }
             LazyVGrid(columns:[GridItem(.adaptive(minimum:136),spacing:14)],spacing:18) {
                 ForEach(cards) { card in

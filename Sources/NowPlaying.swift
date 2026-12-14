@@ -16,8 +16,6 @@ struct NowPlaying: View {
     }
     @State private var mode = 0
     @AppStorage("brewVideo") private var video = true
-    @AppStorage("brewSpectrum") private var spectrum = true
-    @AppStorage("audioAnalysis") private var analysis = true
     @State private var saveQueue = false
     @State private var queueTitle = ""
     var body:some View {
@@ -38,7 +36,6 @@ struct NowPlaying: View {
                     if mode == 1 { HStack { TrackLabel(song:t); Heart(song:t) } }
                     mainPanel(t)
                     if mode == 0 {
-                        if spectrum && analysis && !reduce { Spectrum(playing:p.playing).padding(.horizontal,34) }
                         HStack {
                             VStack(alignment:.leading,spacing:2) {
                                 SongTitle(song:t).font(.brew(22,"ExtraBold")).tracking(-0.22).contentTransition(.interpolate)
@@ -95,7 +92,7 @@ struct NowPlaying: View {
                             media(t)
                         }
                     }.frame(maxWidth:.infinity,maxHeight:.infinity)
-                        .animation(reduce ? nil : .easeInOut(duration:0.3),value:t.id)
+                        .animation(reduce ? nil : .easeInOut(duration:0.22),value:t.id)
     }
     func background(_ t:Song) -> some View {
         GeometryReader { g in
@@ -142,6 +139,20 @@ struct NowPlaying: View {
                     Button("Save") { Task { await p.createPlaylist(queueTitle,including:p.queue.map(\.id)) } }
                 }
             Spacer()
+            Menu {
+                if let end = p.sleepUntil {
+                    Text("Pausing at " + end.formatted(date:.omitted,time:.shortened))
+                    Button("Cancel timer",role:.destructive) { p.sleepTimer(nil) }
+                }
+                ForEach([10,15,30,45,60,90],id:\.self) { minutes in
+                    Button("\(minutes) minutes") { p.sleepTimer(minutes) }
+                }
+            } label: {
+                Image(systemName:p.sleepUntil == nil ? "moon" : "moon.fill")
+                    .foregroundStyle(p.sleepUntil == nil ? Color.cream : Color.rose)
+                    .frame(width:44,height:44)
+            }.accessibilityLabel("Sleep timer")
+            Spacer()
             if p.current?.video != nil {
                 Button { video.toggle(); mode = 0 } label: {
                     Image(systemName:video ? "film.fill" : "film").foregroundStyle(video ? Color.rose : Color.cream)
@@ -170,6 +181,13 @@ struct LyricView: View {
     @AppStorage("lyricPink") private var pink = false
     @Environment(\.accessibilityReduceMotion) private var reduceLyrics
     @State private var following = true
+    @State private var activeLine:Int?
+    @Environment(\.scenePhase) private var scene
+    private func locate(_ offset:Double) {
+        let time = p.lyricTime-offset
+        let hit = synced ? lines.lastIndex { ($0.start ?? .infinity) <= time } : nil
+        if hit != activeLine { activeLine = hit }
+    }
     @State private var offsetAdjust = 0.0
     @State private var tuning = false
     @State private var lines = [Lyrics.Line]()
@@ -186,6 +204,20 @@ struct LyricView: View {
         ink = incoming.enumerated().map { LyricInk($0.element,index:$0.offset) }
         lines = incoming
         synced = timed && incoming.contains { $0.start != nil }
+        locate((song.m.lyricsOffset ?? 0) + offsetAdjust)
+    }
+
+    private func phrase(_ item:LyricInk,size:CGFloat,current:Bool,past:Bool,clock:Double) -> some View {
+            VStack(alignment:.leading,spacing:4) {
+                if item.hasLead {
+                    item.text(active:current,past:past,plain:!synced,time:clock,pink:pink,reduced:reduceLyrics)
+                        .font(.brew(size,"ExtraBold")).tracking(-0.015 * size)
+                }
+                if item.hasAside {
+                    item.text(aside:true,active:current,past:past,plain:!synced,time:clock,pink:pink,reduced:reduceLyrics)
+                        .font(.brew(size * 0.62,"Bold")).opacity(0.9)
+                }
+            }
     }
 
     private func row(_ i:Int, active:Int?, offset:Double) -> some View {
@@ -200,14 +232,13 @@ struct LyricView: View {
                 p.seek(max(0,t+offset))
             }
         } label: {
-            VStack(alignment:.leading,spacing:4) {
-                if item.hasLead {
-                    item.text(active:current,past:past,plain:!synced,time:clock,pink:pink,reduced:reduceLyrics)
-                        .font(.brew(size,"ExtraBold")).tracking(-0.015 * size)
-                }
-                if item.hasAside {
-                    item.text(aside:true,active:current,past:past,plain:!synced,time:clock,pink:pink,reduced:reduceLyrics)
-                        .font(.brew(size * 0.62,"Bold")).opacity(0.9)
+            Group {
+                if current && !reduceLyrics && item.timed && p.playing {
+                    TimelineView(.animation(minimumInterval:1.0/60)) { _ in
+                        phrase(item,size:size,current:true,past:false,clock:p.lyricTime-offset)
+                    }
+                } else {
+                    phrase(item,size:size,current:current,past:past,clock:clock)
                 }
             }
             .multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
@@ -309,7 +340,7 @@ struct LyricView: View {
 
     var body: some View {
         let offset = (song.m.lyricsOffset ?? 0) + offsetAdjust
-        let active = synced ? lines.lastIndex { ($0.start ?? .infinity) + offset <= progress.time } : nil
+        let active = activeLine
         VStack(spacing:0) {
             if lines.isEmpty {
                 Text(status).foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -317,7 +348,23 @@ struct LyricView: View {
                 lyrics(active:active,offset:offset)
                 timing(active)
             }
-        }.task {
+        }
+        .onChange(of:progress.time) { locate(offset) }
+        .onChange(of:offset) { locate(offset) }
+        .task(id:synced && p.playing && scene == .active && !reduceLyrics) {
+            guard synced && p.playing && scene == .active && !reduceLyrics else { return }
+            while !Task.isCancelled {
+                // Wake more often near the next line, without republishing the whole player.
+                let shift = (song.m.lyricsOffset ?? 0) + offsetAdjust
+                let next = (activeLine ?? -1)+1
+                let due = lines.indices.contains(next) ? lines[next].start : nil
+                let left = (due ?? .infinity)+shift-p.lyricTime
+                if left <= 0 { locate(shift) }
+                do { try await Task.sleep(for:.milliseconds(left < 0.22 ? 16 : 85)) }
+                catch { return }
+            }
+        }
+        .task {
             offsetAdjust = UserDefaults.standard.double(forKey:"lyric-offset-"+song.id)
             do {
                 if p.preview {

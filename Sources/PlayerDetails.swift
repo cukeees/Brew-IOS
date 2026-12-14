@@ -44,6 +44,7 @@ struct QueuePage:View {
 struct BrewSeek:View {
     @EnvironmentObject var p:Player
     @ObservedObject var progress:PlaybackProgress
+    @Environment(\.accessibilityReduceMotion) private var reduce
     @GestureState private var fraction:CGFloat? = nil
     var body:some View {
         let total = max(0.001,p.duration)
@@ -62,6 +63,7 @@ struct BrewSeek:View {
                             .offset(x:min(max(0,x-31),max(0,width-62)),y:-32)
                     }
                 }.frame(width:width,height:g.size.height,alignment:.leading).contentShape(Rectangle())
+                .animation(reduce || fraction != nil ? nil : .linear(duration:0.1),value:progress.time)
                 .gesture(DragGesture(minimumDistance:0).updating($fraction) { event,state,_ in
                     state = min(1,max(0,event.location.x/width))
                 }.onEnded { event in

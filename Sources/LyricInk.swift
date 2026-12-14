@@ -12,6 +12,7 @@ struct LyricInk {
     let pieces: [Piece]
     let hasAside: Bool
     let hasLead: Bool
+    let timed: Bool
 
     init(_ line: Lyrics.Line, index: Int) {
         var seed = Sprinkles(line.text + "|" + String(index))
@@ -48,6 +49,7 @@ struct LyricInk {
                 if w.text.contains(")") { depth = max(0,depth-1) }
             }
         }
+        timed = parts.contains { $0.start != nil }
         pieces = parts
         hasAside = parts.contains { $0.aside }
         hasLead = parts.contains { !$0.aside && !$0.value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }
@@ -79,7 +81,7 @@ struct LyricInk {
                 // Keep line wrapping native, including syllables and composed characters.
                 let fill = fraction * Double(max(1,part.value.count))
                 for (j,c) in part.value.enumerated() {
-                    let amount = min(1,max(0,fill-Double(j)+0.35))
+                    let amount = min(1,max(0,fill-Double(j)))
                     let color = bright.opacity(dim + (1-dim)*amount)
                     result = result + Text(verbatim:String(c)).foregroundColor(color).baselineOffset(lift)
                 }

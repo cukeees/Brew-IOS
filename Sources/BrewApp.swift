@@ -15,7 +15,7 @@ struct Root: View {
     @EnvironmentObject var p: Player
     @State private var password = ""
     @State private var checking = true
-    @AppStorage("audioAnalysis") private var analysis = true
+
     @Environment(\.scenePhase) private var phase
     var body: some View {
         ZStack {
@@ -53,8 +53,6 @@ struct Root: View {
             await p.refresh()
             checking = false
         }
-        .onChange(of:phase,initial:true) { BrewListening(analysis && phase == .active) }
-        .onChange(of:analysis) { BrewListening(analysis && phase == .active) }
         .onOpenURL { url in
             guard url.scheme == "cukeesbrew", let route = url.host,
                   ["home","search","liked","shuffle","lyrics"].contains(route) else { return }

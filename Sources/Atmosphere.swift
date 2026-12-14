@@ -1,5 +1,19 @@
 import SwiftUI
 import Combine
+import UIKit
+
+extension BrewSeason {
+    var colors:[Color] {
+        switch self {
+        case .halloween: return [.orange,.purple,.mint]
+        case .autumn: return [.orange,.red,.yellow]
+        case .love: return [.pale,.rose,.pink]
+        case .winter: return [.cyan,.white,.cream]
+        case .spring: return [.pale,.cream,.yellow]
+        default: return [.rose,.yellow,.mint,.pale,.cyan]
+        }
+    }
+}
 
 private func dot(_ ctx: inout GraphicsContext,_ x:CGFloat,_ y:CGFloat,_ r:CGFloat,_ color:Color) {
     let rect = CGRect(x:x-r,y:y-r,width:r*2,height:r*2)
@@ -23,12 +37,10 @@ struct BrewSky:View {
     @AppStorage("artBackdrop") var aura = true
     @State private var start = Date()
     @State private var rain = Date.distantPast
-    @State private var shock = Date.distantPast
-    @State private var average:CGFloat = 0
     @State private var drift:CGFloat = 0
     @State private var lastFrame = Date()
     @State private var low = ProcessInfo.processInfo.isLowPowerModeEnabled
-    private let month = Calendar.current.component(.month,from:Date())
+    @State private var theme = BrewSeason(Date())
     private var running:Bool { !reduce && !low && phase == .active && sky }
     var body:some View {
         ZStack {
@@ -49,6 +61,8 @@ struct BrewSky:View {
             }
         }
         .animation(reduce ? nil : .easeInOut(duration:0.85),value:song?.cover)
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.significantTimeChangeNotification)) { _ in theme = BrewSeason(Date()) }
+        .onChange(of:phase) { theme = BrewSeason(Date()) }
         .onChange(of:celebration) { if running { rain = Date() } }
         .onReceive(NotificationCenter.default.publisher(for:.NSProcessInfoPowerStateDidChange)) { _ in low = ProcessInfo.processInfo.isLowPowerModeEnabled }
         .task(id:running) {
@@ -58,9 +72,6 @@ struct BrewSky:View {
                 let dt = min(0.1,now.timeIntervalSince(lastFrame))
                 lastFrame = now
                 drift += CGFloat(dt) * (playing ? 15 : 7)
-                let bass = playing ? CGFloat(BrewLevel(1)) : 0
-                if bass > 0.55 && bass > average+0.24 && now.timeIntervalSince(start)>2 && now.timeIntervalSince(shock)>5 { shock = now }
-                average = average*0.86 + bass*0.14
                 try? await Task.sleep(for:.milliseconds(45))
             }
         }
@@ -68,9 +79,6 @@ struct BrewSky:View {
     private func paint(_ ctx:inout GraphicsContext,_ size:CGSize) {
         let elapsed = CGFloat(lastFrame.timeIntervalSince(start))
         let age = CGFloat(lastFrame.timeIntervalSince(rain))
-        let pulse = CGFloat(lastFrame.timeIntervalSince(shock))
-        let seasonal = seasons && [1,2,3,4,5,9,10,11,12].contains(month)
-        let symbol = month == 2 ? "heart.fill" : (month == 1 || month == 12 ? "snowflake" : "leaf.fill")
         // Stagger six lanes. Neighbours in a lane keep their spacing on every screen size.
         let span = max(1, size.height - 155)
         let laneWidth = size.width / 6
@@ -91,20 +99,15 @@ struct BrewSky:View {
             c.rotate(by:.radians(Double(k+elapsed*0.18)))
             c.opacity = Double(fade) * (i%4 == 0 ? 0.21 : 0.15)
             if i%5 == 0 {
-                let scale = 0.65+average*0.42
+                let scale:CGFloat = 0.55 + CGFloat(i%4)*0.09
                 c.scaleBy(x:scale,y:scale)
                 cookie(&c)
             } else if i%3 == 0 {
-                let icon = seasonal && i%2 == 0 ? symbol : "music.note"
+                let icon = seasons && i%2 == 0 ? (theme.particle ?? "music.note") : "music.note"
                 c.draw(Image(systemName:icon),in:CGRect(x:-6,y:-6,width:12,height:12))
             } else {
                 c.fill(Path(roundedRect:CGRect(x:0,y:0,width:3,height:5),cornerRadius:1),with:.color(i%2 == 0 ? .pale : .cream))
             }
-        }
-        if pulse>=0 && pulse<1 {
-            let r = pulse*size.width
-            let rect = CGRect(x:size.width/2-r,y:size.height*0.4-r,width:r*2,height:r*2)
-            ctx.stroke(Path(ellipseIn:rect),with:.color(.rose.opacity(Double(1-pulse)*0.18)),lineWidth:3)
         }
         if age>=0 && age<2 {
             for i in 0..<14 {
@@ -126,13 +129,14 @@ struct BrewSky:View {
 struct Garland:View {
     @AppStorage("seasonDecor") var enabled = true
     @Environment(\.accessibilityReduceMotion) var reduce
-    private let month = Calendar.current.component(.month,from:Date())
+    @State private var theme = BrewSeason(Date())
     var body:some View {
-        if enabled && [2,4,10,12].contains(month) {
+        Group {
+        if enabled && theme != .summer {
             TimelineView(.animation(minimumInterval:0.12,paused:reduce || ProcessInfo.processInfo.isLowPowerModeEnabled)) { tick in
                 Canvas { ctx,size in
                     let step = size.width/14
-                    let colors:[Color] = [.rose,.yellow,.mint,.pale,.cyan]
+                    let colors = theme.colors
                     for i in 0...14 {
                         let x = CGFloat(i)*step
                         var wire = Path()
@@ -143,16 +147,20 @@ struct Garland:View {
                         c.opacity = 0.76+0.23*sin(tick.date.timeIntervalSinceReferenceDate*2+Double(i))
                         let color = colors[i%colors.count]
                         c.addFilter(.shadow(color:color,radius:4))
-                        if month == 12 {
+                        if theme == .christmas || theme == .halloween {
                             c.fill(Path(ellipseIn:CGRect(x:x-2,y:2,width:4,height:6)),with:.color(color))
                         } else {
-                            let icon = month == 2 ? "heart.fill" : (month == 4 ? "camera.macro" : "leaf.fill")
+                            let icon = theme == .birthday ? "triangle.fill" : (theme.particle ?? "music.note")
+                            c.addFilter(.colorMultiply(color))
                             c.draw(Image(systemName:icon),in:CGRect(x:x-4,y:1,width:8,height:8))
                         }
                     }
                 }
             }.frame(height:12).allowsHitTesting(false).accessibilityHidden(true)
         }
+        }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.significantTimeChangeNotification)) { _ in theme = BrewSeason(Date()) }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)) { _ in theme = BrewSeason(Date()) }
     }
 }
 
@@ -165,8 +173,9 @@ struct MusicBear:View {
             TimelineView(.animation(minimumInterval:0.06,paused:reduce || !playing || ProcessInfo.processInfo.isLowPowerModeEnabled)) { tick in
                 Canvas { ctx,_ in
                     let hour = Calendar.current.component(.hour,from:tick.date)
-                    let sleepy = hour < 5 || !playing
-                    let bounce = playing && !reduce ? CGFloat(BrewLevel(1))*3 : 0
+                    let seconds = tick.date.timeIntervalSinceReferenceDate
+                    let sleepy = hour < 5 || !playing || (!reduce && seconds.truncatingRemainder(dividingBy:4.3) < 0.15)
+                    let bounce = playing && !reduce ? CGFloat(1 + sin(seconds*4.6))*1.3 : 0
                     ctx.translateBy(x:20,y:23-bounce)
                     let brown = Color(brew:0xad7658)
                     for x:CGFloat in [-10,10] {

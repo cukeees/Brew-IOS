@@ -48,9 +48,10 @@ struct WrappedBanner:View {
     let hide:()->Void
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var floating = false
+    @State private var recap = false
     var body:some View {
         HStack(spacing:0) {
-            Link(destination:URL(string:"https://cukees.com/wrapped?year")!) {
+            Button { recap = true } label: {
                 HStack(spacing:12) {
                     BrewArt.image("cup").resizable().scaledToFit().frame(width:46,height:46)
                         .shadow(color:.black.opacity(0.2),radius:4,y:6)
@@ -59,10 +60,11 @@ struct WrappedBanner:View {
                     VStack(alignment:.leading,spacing:3) {
                         Text("IT'S HERE").tracking(1.2).font(.brew(12,"ExtraBold")).opacity(0.7)
                         Text(verbatim:"your \(year) in Brew").font(.custom("BagelFatOne-Regular",size:22)).lineLimit(1).minimumScaleFactor(0.7)
-                        Text("top songs, artists, hours — and a picture to share").font(.brew(13.5)).opacity(0.8).fixedSize(horizontal:false,vertical:true)
+                        Text("top songs, favorite artist and a picture to share").font(.brew(13.5)).opacity(0.8).fixedSize(horizontal:false,vertical:true)
                     }.multilineTextAlignment(.leading)
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }
+            .sheet(isPresented:$recap) { BrewRecap(year:year) }
             Button(action:hide) {
                 Image(systemName:"xmark").font(.system(size:11,weight:.bold)).frame(width:26,height:26)
                     .background(Color.ink.opacity(0.13),in:Circle()).frame(width:42,height:44)
@@ -157,6 +159,7 @@ struct ListeningSettings:View {
                     .text(active:true,past:false,plain:false,time:0,pink:pink,reduced:true)
                     .font(.brew(CGFloat(size),"ExtraBold"))
             }.padding().background(Color.mocha,in:RoundedRectangle(cornerRadius:16))
+            RecapShortcut()
             BrewExtras()
             Link("Brew on the web ↗",destination:URL(string:"https://cukees.com/app")!).foregroundStyle(Color.pale)
             Button("Sign out") { confirm = true }.foregroundStyle(Color.latte)

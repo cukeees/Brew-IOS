@@ -27,26 +27,6 @@ extension Player {
     }
 }
 
-struct Spectrum:View {
-    let playing:Bool
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @Environment(\.scenePhase) private var phase
-    var body:some View {
-        TimelineView(.animation(minimumInterval:1.0/30,paused: !playing || reduce || phase != .active)) { _ in
-            Canvas { ctx,size in
-                let step = size.width / 23
-                for i in 0..<23 {
-                    let level = playing && !reduce ? CGFloat(BrewLevel(Int32(abs(i-11)))) : 0
-                    let h = 3 + (size.height-3)*level
-                    let r = CGRect(x:CGFloat(i)*step+step*0.18,y:(size.height-h)/2,width:step*0.64,height:h)
-                    let ink:Color = abs(i-11)<4 ? .rose : (abs(i-11)<8 ? .pale : .latte)
-                    ctx.fill(Path(roundedRect:r,cornerRadius:step/3),with:.color(ink))
-                }
-            }
-        }.frame(height:32).accessibilityLabel("Audio spectrum")
-    }
-}
-
 final class MovieSurface:UIView {
     override class var layerClass:AnyClass { AVPlayerLayer.self }
     var screen:AVPlayerLayer { layer as! AVPlayerLayer }
