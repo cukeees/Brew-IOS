@@ -31,7 +31,17 @@ static void readTap(MTAudioProcessingTapRef t,CMItemCount count,MTAudioProcessin
     for(int k=0;k<CHANNELS;k++)atomic_store(&levels[k],s->bands.level[k]);
 }
 void BrewMonitor(AVPlayerItem *item,AVAssetTrack *track){
-    MTAudioProcessingTapCallbacks cb={kMTAudioProcessingTapCallbacksVersion_0,NULL,beginTap,endTap,configureTap,NULL,readTap};
+    // MediaToolbox packs this structure on 4-byte boundaries. Write each
+    // field at runtime so Clang cannot emit an unaligned constant pointer table.
+    MTAudioProcessingTapCallbacks cb;
+    volatile MTAudioProcessingTapCallbacks *fields = &cb;
+    fields->version = kMTAudioProcessingTapCallbacksVersion_0;
+    fields->clientInfo = NULL;
+    fields->init = beginTap;
+    fields->finalize = endTap;
+    fields->prepare = configureTap;
+    fields->unprepare = NULL;
+    fields->process = readTap;
     MTAudioProcessingTapRef tap=NULL;
     if(MTAudioProcessingTapCreate(kCFAllocatorDefault,&cb,kMTAudioProcessingTapCreationFlag_PostEffects,&tap)!=noErr)return;
     AVMutableAudioMixInputParameters *input=[AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:track];
