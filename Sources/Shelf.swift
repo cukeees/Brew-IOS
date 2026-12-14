@@ -134,57 +134,111 @@ struct Shelf: View {
                 else if gesture.translation.width > 48 { p.previous() }
             })
     }
-    var quick:[CollectionCard] {
-        let albums = p.catalog.albums
-        let played = albums.compactMap { card -> (CollectionCard,Double)? in
-            guard let date = card.tracks.compactMap({ p.recent[$0.id] }).max() else { return nil }
-            return (card,date)
-        }.sorted { $0.1 > $1.1 }.map { $0.0 }
-        return Array((Array(playlists.prefix(4)) + (played.isEmpty ? albums : played)).prefix(8))
+    private var quick: [CollectionCard] {
+        var played: [(card: CollectionCard, date: Double)] = []
+        for album in p.catalog.albums {
+            let dates: [Double] = album.tracks.compactMap { p.recent[$0.id] }
+            if let last = dates.max() { played.append((album, last)) }
+        }
+        played.sort { $0.date > $1.date }
+        var cards = Array(playlists.prefix(4))
+        let albums: [CollectionCard] = played.isEmpty ? p.catalog.albums : played.map { $0.card }
+        cards.append(contentsOf: albums.prefix(8 - cards.count))
+        return cards
     }
-    @ViewBuilder var home:some View {
-        let year = Calendar.current.component(.year,from:Date())
-        let month = Calendar.current.component(.month,from:Date())
-        let season = month == 1 ? year-1 : year
-        if (month == 12 || (month == 1 && Calendar.current.component(.day,from:Date()) <= 7)) && hiddenYear != season {
-            WrappedBanner(year:season) { withAnimation { hiddenYear = season } }
+
+    private var featuredArtists: [CollectionCard] {
+        var scores: [(card: CollectionCard, plays: Int)] = []
+        for artist in p.catalog.artists {
+            var total = 0
+            for song in artist.tracks { total += p.plays[song.id] ?? 0 }
+            scores.append((artist, total))
+        }
+        scores.sort { lhs, rhs in
+            if lhs.plays != rhs.plays { return lhs.plays > rhs.plays }
+            return lhs.card.tracks.count > rhs.card.tracks.count
+        }
+        return scores.prefix(12).map { $0.card }
+    }
+
+    private var wrappedYear: Int? {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        guard let year = parts.year, let month = parts.month, let day = parts.day else { return nil }
+        guard month == 12 || (month == 1 && day <= 7) else { return nil }
+        let season = month == 1 ? year - 1 : year
+        return season == hiddenYear ? nil : season
+    }
+
+    @ViewBuilder private var home: some View {
+        if let year = wrappedYear {
+            WrappedBanner(year: year, hide: { withAnimation { hiddenYear = year } })
         }
         if p.songs.isEmpty {
-            ContentUnavailableView("Nothing brewing yet",systemImage:"music.note")
+            ContentUnavailableView("Nothing brewing yet", systemImage: "music.note")
         } else {
-            LazyVGrid(columns:[GridItem(.flexible(),spacing:8),GridItem(.flexible())],spacing:8) {
-                ForEach(quick) { c in
-                    Button { detail = c } label: {
-                        HStack(spacing:10) {
-                            Cover(song:c.tracks.first,radius:0,liked:c.id == "liked").frame(width:56,height:56)
-                            Text(c.name).font(.brew(13.5,"Bold")).lineLimit(2).multilineTextAlignment(.leading).padding(.trailing,6)
-                            Spacer(minLength:0)
-                        }.frame(maxWidth:.infinity).background(Color.mocha).clipShape(RoundedRectangle(cornerRadius:8))
-                    }
-                }
-            }
-            let history = recent
-            if !history.isEmpty {
-                SectionTitle(title:"Jump back in")
-                ScrollView(.horizontal,showsIndicators:false) {
-                    LazyHStack(spacing:14) {
-                        ForEach(history.prefix(12).indices,id:\.self) { i in
-                            Button { p.begin(history,at:i,from:"Recently played") } label: {
-                                Tile(song:history[i],name:history[i].title,subtitle:history[i].artist).frame(width:138)
-                            }
-                        }
-                    }.padding(.horizontal,16)
-                }.padding(.horizontal,-16)
-            }
-            SectionTitle(title:"New in Brew")
-            SongRows(tracks:Array(p.songs.prefix(8)),label:"New in Brew")
-            if !p.catalog.albums.isEmpty { shelf("Albums",Array(p.catalog.albums.prefix(14))) }
-            let ranked = p.catalog.artists.map { card in
-                (card,card.tracks.reduce(0) { $0 + p.plays[$1.id,default:0] })
-            }.sorted { $0.1 == $1.1 ? $0.0.tracks.count > $1.0.tracks.count : $0.1 > $1.1 }
-            shelf("Artists",ranked.prefix(12).map { $0.0 })
+            quickGrid
+            historyShelf(recent)
+            newSongs
+            collectionShelves
         }
     }
+
+    private var quickGrid: some View {
+        let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible())]
+        return LazyVGrid(columns: columns, spacing: 8) {
+            ForEach(quick) { card in
+                Button { detail = card } label: { quickLabel(card) }
+            }
+        }
+    }
+
+    private func quickLabel(_ card: CollectionCard) -> some View {
+        HStack(spacing: 10) {
+            Cover(song: card.tracks.first, radius: 0, liked: card.id == "liked")
+                .frame(width: 56, height: 56)
+            Text(card.name).font(.brew(13.5, "Bold")).lineLimit(2)
+                .multilineTextAlignment(.leading).padding(.trailing, 6)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity)
+        .background(Color.mocha)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder private func historyShelf(_ history: [Song]) -> some View {
+        if !history.isEmpty {
+            SectionTitle(title: "Jump back in")
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 14) {
+                    ForEach(0..<min(history.count, 12), id: \.self) { index in
+                        historyButton(history, index)
+                    }
+                }.padding(.horizontal, 16)
+            }.padding(.horizontal, -16)
+        }
+    }
+
+    private func historyButton(_ history: [Song], _ index: Int) -> some View {
+        let song = history[index]
+        return Button {
+            p.begin(history, at: index, from: "Recently played")
+        } label: {
+            Tile(song: song, name: song.title, subtitle: song.artist).frame(width: 138)
+        }
+    }
+
+    @ViewBuilder private var newSongs: some View {
+        SectionTitle(title: "New in Brew")
+        SongRows(tracks: Array(p.songs.prefix(8)), label: "New in Brew")
+    }
+
+    @ViewBuilder private var collectionShelves: some View {
+        if !p.catalog.albums.isEmpty {
+            shelf("Albums", Array(p.catalog.albums.prefix(14)))
+        }
+        shelf("Artists", featuredArtists)
+    }
+
     func shelf(_ title:String,_ cards:[CollectionCard]) -> some View {
         VStack(spacing:0) {
             SectionTitle(title:title,showAll:{ category = title; tab = .library })
