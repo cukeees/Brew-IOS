@@ -71,16 +71,17 @@ struct LyricInk {
             }
             let duration = max(0.08,(part.end ?? (start+0.32))-start)
             let fraction = (time-start)/duration
+            let lift = reduced ? CGFloat.zero : CGFloat(max(0,min(1,(time-start)/0.23))) * 1.8
             if fraction < 0 || fraction >= 1 || reduced {
                 let color = fraction < 0 ? base.opacity(dim) : bright
-                result = result + Text(verbatim:part.value).foregroundColor(color)
+                result = result + Text(verbatim:part.value).foregroundColor(color).baselineOffset(lift)
             } else {
                 // Keep line wrapping native, including syllables and composed characters.
                 let fill = fraction * Double(max(1,part.value.count))
                 for (j,c) in part.value.enumerated() {
                     let amount = min(1,max(0,fill-Double(j)+0.35))
                     let color = bright.opacity(dim + (1-dim)*amount)
-                    result = result + Text(verbatim:String(c)).foregroundColor(color)
+                    result = result + Text(verbatim:String(c)).foregroundColor(color).baselineOffset(lift)
                 }
             }
         }

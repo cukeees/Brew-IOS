@@ -1,8 +1,16 @@
-# Brew Native 0.3.1 · Windows to iPhone
+# Brew Native 0.4.0 · Windows to iPhone
 
 This is a complete source update for the existing Brew-IOS repository. It includes all the 0.2 and 0.2.1 work. The app still uses com.cukees.brew and the existing cukees.com library. TestFlight uses marketing version 1.0 with a fresh build number for each run.
 
-## Preview checks for 0.3.1
+## Preview checks for 0.4.0
+
+You can go directly from 0.1 to 0.4.0. The preview runs on GitHub before you upload anything to Apple. Watch Motion.mp4 for the intro, vinyl, selection, particles and spectrum. Simulator screen recordings may be silent. Video.png uses a synthetic 12-second H.264 clock. The MP4 and WAV fixtures are copied into the simulator project by preview.py only. The app package contains five short generated interface sounds.
+
+Settings → Sounds & motion controls the effects. Type and delete in Search, change tabs, open an album and like a song with playback paused to hear them. The song intro can be skipped by disabling Opening animations. The bear appears in Home and Library. Pull down on the player header to close it.
+
+For actual songs, open Now Playing and tap the film button on a track with a linked Brew video. Playback uses your existing music audio, with the video muted and aligned to its saved offset. This switch persists across tracks. The phone version is preferred when listed. An unsupported or missing file can leave the video unavailable while the audio continues. Streaming video can use mobile data. No upload or transcoding is performed here.
+
+The spectrum analyzes one channel of decoded PCM on the device. No microphone access is requested. Some streams or playback routes may supply no samples. If the visualizer stays flat, check Reduce Motion and Music analysis. If an audio route misbehaves, disable Music analysis and restart the song. Test a linked video, seek, pause, skip, lock and unlock on the phone before relying on it. The simulator cannot verify background audio or lock-screen controls.
 
 Open Lyrics.png and check that individual words show pink and latte accents, that the active line has room above it and that Timing sits above the scrubber. Check Player.png and Home.png for visible transport and tab icons. The eight preview lines use synthetic timestamps. On your phone, try a song with word timestamps, a line-timed song and plain lyrics. Only word-timed tracks get progressive word highlighting. Reduce Motion uses instant word changes.
 
@@ -10,7 +18,7 @@ Open Lyrics.png and check that individual words show pink and latte accents, tha
 
 1. In GitHub Desktop select Brew-IOS, branch main, then Repository → Show in Explorer. Keep your existing repository.
 2. Extract the ZIP elsewhere. Copy its contents directly into that repository. Merge folders and replace matching project files. Check that .github/workflows contains ios.yml and testflight.yml. The new Widgets folder belongs beside Sources. Never put BrewSigning, your .p8 key or other credentials in this folder.
-3. Commit the changes and Push origin. On GitHub open Actions → Brew iPhone preview → Run workflow. The preview tests simulator compilation, including the widget extension, with synthetic songs. Open the Brew-preview artifact and inspect the eleven app screenshots. A Mac is unnecessary on your end.
+3. Commit the changes and Push origin. On GitHub open Actions → Brew iPhone preview → Run workflow. The preview tests simulator compilation, including the widget extension, with synthetic songs. Open the Brew-preview artifact and inspect the twelve screenshots and Motion.mp4. A Mac is unnecessary on your end.
 4. For the fastest phone update choose Actions → Brew TestFlight → Run workflow → main → macos-15. Leave Include Brew widgets unchecked. This reuses your original six repository secrets and does not bundle the extension. For widgets in the first update, finish the next section before starting this job.
 5. After processing in App Store Connect → Brew Music Player → TestFlight, complete any compliance prompt based on the submitted app. The code uses Apple system HTTPS. If your tester group is manual, select the same group that installed your first build, choose Builds → + or Add Builds, select the latest build, enter a short test note and Add. For automatic distribution check the new build is listed.
 6. Open TestFlight on the iPhone, select Brew Music Player and tap Update. Keep the previous build installed until then. No new invitation is necessary if you are still in the same group.

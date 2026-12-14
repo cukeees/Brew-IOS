@@ -1,0 +1,192 @@
+import SwiftUI
+import Combine
+
+private func dot(_ ctx: inout GraphicsContext,_ x:CGFloat,_ y:CGFloat,_ r:CGFloat,_ color:Color) {
+    let rect = CGRect(x:x-r,y:y-r,width:r*2,height:r*2)
+    ctx.fill(Path(ellipseIn:rect),with:.color(color))
+}
+private func cookie(_ ctx: inout GraphicsContext) {
+    dot(&ctx,0,0,10,.latte)
+    for (x,y) in [(-5,-3),(2,-6),(4,2),(-2,5),(-1,0)] {
+        dot(&ctx,CGFloat(x),CGFloat(y),1.45,.roast)
+    }
+}
+
+struct BrewSky:View {
+    let song:Song?
+    let playing:Bool
+    let celebration:Int
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @AppStorage("fallingSky") var sky = true
+    @AppStorage("seasonDecor") var seasons = true
+    @AppStorage("artBackdrop") var aura = true
+    @State private var start = Date()
+    @State private var rain = Date.distantPast
+    @State private var shock = Date.distantPast
+    @State private var average:CGFloat = 0
+    @State private var drift:CGFloat = 0
+    @State private var lastFrame = Date()
+    @State private var low = ProcessInfo.processInfo.isLowPowerModeEnabled
+    private let month = Calendar.current.component(.month,from:Date())
+    private var running:Bool { !reduce && !low && phase == .active && sky }
+    var body:some View {
+        ZStack {
+            Color.roast
+            if aura, let url = song?.art {
+                GeometryReader { box in
+                    AsyncImage(url:url) { image in
+                        image.resizable().scaledToFill().frame(width:box.size.width,height:box.size.height)
+                            .clipped().blur(radius:65).opacity(0.23)
+                    } placeholder: { Color.clear }
+                }.id(url).transition(.opacity)
+            }
+            if sky {
+                RadialGradient(colors:[Color(brew:0x713646).opacity(0.29),.clear],center:.topTrailing,startRadius:0,endRadius:480)
+                Canvas { ctx,size in
+                    paint(&ctx,size)
+                }
+            }
+        }
+        .animation(reduce ? nil : .easeInOut(duration:0.85),value:song?.cover)
+        .onChange(of:celebration) { if running { rain = Date() } }
+        .onReceive(NotificationCenter.default.publisher(for:.NSProcessInfoPowerStateDidChange)) { _ in low = ProcessInfo.processInfo.isLowPowerModeEnabled }
+        .task(id:running) {
+            guard running else { return }
+            while !Task.isCancelled {
+                let now = Date()
+                let dt = min(0.1,now.timeIntervalSince(lastFrame))
+                lastFrame = now
+                drift += CGFloat(dt) * (playing ? 15 : 7)
+                let bass = playing ? CGFloat(BrewLevel(1)) : 0
+                if bass > 0.55 && bass > average+0.24 && now.timeIntervalSince(start)>2 && now.timeIntervalSince(shock)>5 { shock = now }
+                average = average*0.86 + bass*0.14
+                try? await Task.sleep(for:.milliseconds(45))
+            }
+        }
+    }
+    private func paint(_ ctx:inout GraphicsContext,_ size:CGSize) {
+        let elapsed = CGFloat(lastFrame.timeIntervalSince(start))
+        let age = CGFloat(lastFrame.timeIntervalSince(rain))
+        let pulse = CGFloat(lastFrame.timeIntervalSince(shock))
+        let seasonal = seasons && [1,2,3,4,5,9,10,11,12].contains(month)
+        let symbol = month == 2 ? "heart.fill" : (month == 1 || month == 12 ? "snowflake" : "leaf.fill")
+        for i in 0..<36 {
+            var c = ctx
+            let k = CGFloat(i)
+            let x = CGFloat((i*67+13)%101)/101 * size.width + sin(elapsed*0.45+k)*13
+            let y = (k*157 + drift*(0.7+CGFloat(i%6)*0.18)).truncatingRemainder(dividingBy:size.height+60)-30
+            c.translateBy(x:x,y:y)
+            c.rotate(by:.radians(Double(k+elapsed*0.18)))
+            c.opacity = i%4 == 0 ? 0.21 : 0.15
+            if i%5 == 0 {
+                let scale = 0.65+average*0.42
+                c.scaleBy(x:scale,y:scale)
+                cookie(&c)
+            } else if i%3 == 0 {
+                let icon = seasonal && i%2 == 0 ? symbol : "music.note"
+                c.draw(Image(systemName:icon),in:CGRect(x:-6,y:-6,width:12,height:12))
+            } else {
+                c.fill(Path(roundedRect:CGRect(x:0,y:0,width:3,height:5),cornerRadius:1),with:.color(i%2 == 0 ? .pale : .cream))
+            }
+        }
+        if pulse>=0 && pulse<1 {
+            let r = pulse*size.width
+            let rect = CGRect(x:size.width/2-r,y:size.height*0.4-r,width:r*2,height:r*2)
+            ctx.stroke(Path(ellipseIn:rect),with:.color(.rose.opacity(Double(1-pulse)*0.18)),lineWidth:3)
+        }
+        if age>=0 && age<2 {
+            for i in 0..<14 {
+                var c = ctx
+                let y = (age*age*0.56 - CGFloat(i%4)*0.09)*size.height
+                c.translateBy(x:size.width*CGFloat((i*7)%15)/15,y:y)
+                c.rotate(by:.radians(Double(age)*4+Double(i)))
+                c.opacity = 0.6
+                cookie(&c)
+            }
+        }
+    }
+}
+
+struct Garland:View {
+    @AppStorage("seasonDecor") var enabled = true
+    @Environment(\.accessibilityReduceMotion) var reduce
+    private let month = Calendar.current.component(.month,from:Date())
+    var body:some View {
+        if enabled && [2,4,10,12].contains(month) {
+            TimelineView(.animation(minimumInterval:0.12,paused:reduce || ProcessInfo.processInfo.isLowPowerModeEnabled)) { tick in
+                Canvas { ctx,size in
+                    let step = size.width/14
+                    let colors:[Color] = [.rose,.yellow,.mint,.pale,.cyan]
+                    for i in 0...14 {
+                        let x = CGFloat(i)*step
+                        var wire = Path()
+                        wire.move(to:CGPoint(x:x-step,y:1))
+                        wire.addQuadCurve(to:CGPoint(x:x,y:1),control:CGPoint(x:x-step/2,y:8))
+                        ctx.stroke(wire,with:.color(.latte.opacity(0.35)),lineWidth:0.7)
+                        var c = ctx
+                        c.opacity = 0.76+0.23*sin(tick.date.timeIntervalSinceReferenceDate*2+Double(i))
+                        let color = colors[i%colors.count]
+                        c.addFilter(.shadow(color:color,radius:4))
+                        if month == 12 {
+                            c.fill(Path(ellipseIn:CGRect(x:x-2,y:2,width:4,height:6)),with:.color(color))
+                        } else {
+                            let icon = month == 2 ? "heart.fill" : (month == 4 ? "camera.macro" : "leaf.fill")
+                            c.draw(Image(systemName:icon),in:CGRect(x:x-4,y:1,width:8,height:8))
+                        }
+                    }
+                }
+            }.frame(height:12).allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+}
+
+struct MusicBear:View {
+    let playing:Bool
+    @Environment(\.accessibilityReduceMotion) var reduce
+    @AppStorage("musicBear") var show = true
+    var body:some View {
+        if show {
+            TimelineView(.animation(minimumInterval:0.06,paused:reduce || !playing || ProcessInfo.processInfo.isLowPowerModeEnabled)) { tick in
+                Canvas { ctx,_ in
+                    let hour = Calendar.current.component(.hour,from:tick.date)
+                    let sleepy = hour < 5 || !playing
+                    let bounce = playing && !reduce ? CGFloat(BrewLevel(1))*3 : 0
+                    ctx.translateBy(x:20,y:23-bounce)
+                    let brown = Color(brew:0xad7658)
+                    for x:CGFloat in [-10,10] {
+                        dot(&ctx,x,-9,5.5,brown)
+                        dot(&ctx,x,-9,3,.pale)
+                    }
+                    dot(&ctx,0,0,13.5,brown)
+                    dot(&ctx,0,4,5,.cream)
+                    dot(&ctx,0,2,1.8,.roast)
+                    for x:CGFloat in [-6,6] {
+                        if sleepy {
+                            let r = CGRect(x:x-2,y:-2,width:4,height:1.6)
+                            ctx.fill(Path(roundedRect:r,cornerRadius:0.8),with:.color(.roast))
+                        } else { dot(&ctx,x,-2,1.6,.roast) }
+                        dot(&ctx,x*1.35,2,1.7,.pale)
+                        if playing {
+                            ctx.fill(Path(roundedRect:CGRect(x:x*2.4-2.5,y:-4,width:5,height:10),cornerRadius:2),with:.color(.rose))
+                        }
+                    }
+                }
+            }.frame(width:40,height:40).accessibilityHidden(true)
+        }
+    }
+}
+
+struct HeartPop:View {
+    @State private var spread = false
+    var body:some View {
+        ZStack {
+            ForEach(0..<8,id:\.self) { i in
+                Image(systemName:"heart.fill").font(.system(size:9)).foregroundStyle(i%2 == 0 ? Color.pale : Color.rose)
+                    .offset(y:spread ? -38 : -6).rotationEffect(.degrees(Double(i)*45))
+                    .opacity(spread ? 0 : 1)
+            }
+        }.allowsHitTesting(false).accessibilityHidden(true)
+        .onAppear { withAnimation(.easeOut(duration:0.62)) { spread = true } }
+    }
+}

@@ -127,6 +127,7 @@ struct SearchPage:View {
                 .font(.brew(16)).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search)
             if !query.isEmpty { Button { query = "" } label: { Image(systemName:"xmark.circle.fill") }.accessibilityLabel("Clear search") }
         }.padding(.horizontal,14).frame(height:46).foregroundStyle(Color(brew:0x2a170d)).background(Color.cream,in:RoundedRectangle(cornerRadius:10))
+        .onChange(of:query) { old,new in p.sound(new.count < old.count ? "untick" : "tick") }
         .task(id:term) { await searchLyrics(term) }
         if term.isEmpty { browse } else { results }
     }

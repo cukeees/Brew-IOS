@@ -5,7 +5,19 @@ struct NowPlaying: View {
     @Environment(\.dismiss) var dismiss
     @AppStorage("artBackdrop") private var backdrop = true
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @GestureState private var pull:CGFloat = 0
+    private var pullDown:some Gesture {
+        DragGesture(minimumDistance:12)
+            .updating($pull) { event,state,_ in
+                if event.translation.height > abs(event.translation.width) { state = event.translation.height }
+            }.onEnded { event in
+                if event.translation.height > 85 || event.predictedEndTranslation.height > 230 { dismiss() }
+            }
+    }
     @State private var mode = 0
+    @AppStorage("brewVideo") private var video = true
+    @AppStorage("brewSpectrum") private var spectrum = true
+    @AppStorage("audioAnalysis") private var analysis = true
     @State private var saveQueue = false
     @State private var queueTitle = ""
     var body:some View {
@@ -22,26 +34,11 @@ struct NowPlaying: View {
                             Text(p.source).font(.brew(13,"Bold")).lineLimit(1)
                         }.frame(maxWidth:.infinity)
                         SongMenu(song:t)
-                    }.padding(.horizontal,-10)
+                    }.padding(.horizontal,-10).contentShape(Rectangle()).simultaneousGesture(pullDown)
                     if mode == 1 { HStack { TrackLabel(song:t); Heart(song:t) } }
-                    ZStack {
-                        switch mode {
-                        case 1: LyricView(song:t,progress:p.progress).id(t.id).transition(.opacity)
-                        case 2: QueuePage().transition(.opacity)
-                        default:
-                            Cover(song:t,large:true,radius:10).id(t.id).shadow(color:.black.opacity(0.45),radius:25,y:20)
-                                .scaleEffect(p.playing || reduce ? 1 : 0.94)
-                                .animation(reduce ? nil : .snappy(duration:0.33),value:p.playing)
-                                .transition(.opacity)
-                                .padding(.vertical,10).gesture(DragGesture(minimumDistance:35).onEnded { v in
-                                    if v.translation.height > 75 { dismiss() }
-                                    else if v.translation.width < -50 { p.next() }
-                                    else if v.translation.width > 50 { p.previous() }
-                                })
-                        }
-                    }.frame(maxWidth:.infinity,maxHeight:.infinity)
-                        .animation(reduce ? nil : .easeInOut(duration:0.3),value:t.id)
+                    mainPanel(t)
                     if mode == 0 {
+                        if spectrum && analysis && !reduce { Spectrum(playing:p.playing).padding(.horizontal,34) }
                         HStack {
                             VStack(alignment:.leading,spacing:2) {
                                 SongTitle(song:t).font(.brew(22,"ExtraBold")).tracking(-0.22).contentTransition(.interpolate)
@@ -57,9 +54,12 @@ struct NowPlaying: View {
                 }.padding(.horizontal,22).padding(.bottom,8)
             }
         }.buttonStyle(.plain).foregroundStyle(Color.cream)
+            .offset(y:reduce ? 0 : pull)
+            .animation(reduce || pull > 0 ? nil : .snappy(duration:0.24),value:pull)
             .alert("Brew",isPresented:Binding(get:{ p.message != nil },set:{ if !$0 { p.message = nil } })) {
                 Button("OK") { p.message = nil }
             } message: { Text(p.message ?? "") }
+            .onChange(of:mode) { p.sound("whoosh") }
             .onChange(of:p.showLyrics,initial:true) {
                 if p.showLyrics { mode = 1; p.showLyrics = false }
             }
@@ -69,6 +69,33 @@ struct NowPlaying: View {
                 if p.preview && ProcessInfo.processInfo.arguments.contains("-queue") { mode = 2 }
                 #endif
             }
+    }
+    @ViewBuilder private func media(_ t:Song) -> some View {
+        if video, let key = t.video, !key.isEmpty {
+            BrewMovie(key:key,mobile:p.mobileVideos.contains(key),offset:t.m.videoOffset ?? 0,clock:p.progress)
+                .id(key).padding(.vertical,10)
+        } else {
+                            Cover(song:t,large:true,radius:10).id(t.id).shadow(color:.black.opacity(0.45),radius:25,y:20)
+                                .scaleEffect(p.playing || reduce ? 1 : 0.94)
+                                .animation(reduce ? nil : .snappy(duration:0.33),value:p.playing)
+                                .transition(.opacity)
+                                .padding(.vertical,10).gesture(DragGesture(minimumDistance:35).onEnded { v in
+                                    if v.translation.height > 75 { dismiss() }
+                                    else if v.translation.width < -50 { p.next() }
+                                    else if v.translation.width > 50 { p.previous() }
+                                })
+        }
+    }
+    private func mainPanel(_ t:Song) -> some View {
+                    ZStack {
+                        switch mode {
+                        case 1: LyricView(song:t,progress:p.progress).id(t.id).transition(.opacity)
+                        case 2: QueuePage().transition(.opacity)
+                        default:
+                            media(t)
+                        }
+                    }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                        .animation(reduce ? nil : .easeInOut(duration:0.3),value:t.id)
     }
     func background(_ t:Song) -> some View {
         GeometryReader { g in
@@ -115,6 +142,13 @@ struct NowPlaying: View {
                     Button("Save") { Task { await p.createPlaylist(queueTitle,including:p.queue.map(\.id)) } }
                 }
             Spacer()
+            if p.current?.video != nil {
+                Button { video.toggle(); mode = 0 } label: {
+                    Image(systemName:video ? "film.fill" : "film").foregroundStyle(video ? Color.rose : Color.cream)
+                        .frame(width:44,height:44)
+                }.accessibilityLabel(video ? "Show album cover" : "Show music video")
+                Spacer()
+            }
             modeButton(1,"lyrics")
             Spacer()
             modeButton(2,"queue")
@@ -190,6 +224,24 @@ struct LyricView: View {
         }
     }
 
+    @ViewBuilder private func interlude(_ active:Int?,offset:Double) -> some View {
+        let next = (active ?? -1)+1
+        if following && synced && lines.indices.contains(next), let end = lines[next].start {
+            let left = end + offset - progress.time
+            let prior = active.flatMap { lines[$0].words?.last?.end } ?? (active == nil ? 0 : end)
+            if end-prior > 4 && left > 0 && left <= end-prior {
+                HStack(spacing:7) {
+                    ForEach(0..<3,id:\.self) { i in
+                        Circle().fill(Color.pale).frame(width:8,height:8)
+                            .opacity(left > Double(i) ? 1 : 0.25)
+                            .scaleEffect(reduceLyrics ? 1 : 1+0.18*sin(left*4+Double(i)))
+                    }
+                    Text("\(Int(ceil(left)))s").monospacedDigit().font(.brew(12))
+                }.padding(10).background(Color.roast.opacity(0.86),in:Capsule())
+            }
+        }
+    }
+
     private var fade: LinearGradient {
         LinearGradient(stops:[
             .init(color:.clear,location:0), .init(color:.white,location:0.12),
@@ -215,6 +267,7 @@ struct LyricView: View {
                 }
                 .scrollIndicators(.hidden)
                 .mask(fade)
+                .overlay(alignment:.bottomLeading) { interlude(active,offset:offset) }
                 .simultaneousGesture(DragGesture(minimumDistance:12).onChanged { _ in
                     if synced { following = false }
                 })

@@ -13,6 +13,21 @@ struct Shelf: View {
     @AppStorage("brewWrappedHidden") private var hiddenYear = 0
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Namespace private var nav
+    @AppStorage("brewIntros") private var intros = true
+    @State private var welcome = true
+    @State private var flash:Song?
+    @State private var flashID = UUID()
+    @Environment(\.scenePhase) private var phase
+    private var ambient:some View {
+        BrewSky(song:detail?.tracks.first ?? p.current,playing:p.playing,celebration:p.celebration)
+            .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+    }
+    @ViewBuilder private var entrance:some View {
+        if intros && !reduce && !expanded {
+            if welcome { BrewIntro(name:p.name) }
+            else if let flash { SongFlash(song:flash).id(flashID) }
+        }
+    }
     var playlists:[CollectionCard] {
         let liked = p.songs.filter { p.likes.contains($0.id) }.sorted { p.likedAt[$0.id,default:0] > p.likedAt[$1.id,default:0] }
         return [CollectionCard(id:"liked",name:"Liked Songs",subtitle:CollectionCard.count(liked.count),tracks:liked)] + p.mixes.map { mix in
@@ -23,7 +38,7 @@ struct Shelf: View {
     var recent:[Song] {
         p.recent.keys.sorted { p.recent[$0,default:0] > p.recent[$1,default:0] }.prefix(20).compactMap { p.catalog.lookup[$0] }
     }
-    var body: some View {
+    private var shelves:some View {
         VStack(spacing:0) {
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:0) {
@@ -46,7 +61,46 @@ struct Shelf: View {
                 .refreshable { await p.refresh() }
             if let t = p.current { mini(t).transition(.move(edge:.bottom).combined(with:.opacity)) }
             bar
-        }.animation(.snappy(duration:0.25),value:p.current != nil).buttonStyle(.plain).background(Color.roast.ignoresSafeArea())
+        }.animation(.snappy(duration:0.25),value:p.current != nil).buttonStyle(.plain).background { ambient }
+        .overlay(alignment:.top) { Garland().offset(y:-8) }
+    }
+    var body:some View {
+        shelves.overlay { entrance }
+        .task {
+            #if DEBUG
+            if p.preview && ProcessInfo.processInfo.arguments.contains("-motion") {
+                do {
+                    try await Task.sleep(for:.milliseconds(1600))
+                    welcome = false
+                    detail = p.catalog.albums.first
+                    try await Task.sleep(for:.milliseconds(1400))
+                    if let album = detail, let first = album.tracks.first {
+                        p.begin(album.tracks,at:0,from:album.name)
+                        try await Task.sleep(for:.milliseconds(1700))
+                        await p.like(first)
+                    }
+                    try await Task.sleep(for:.milliseconds(1500))
+                    expanded = true
+                } catch { return }
+                return
+            }
+            #endif
+            if p.preview || reduce || !intros { welcome = false }
+            else {
+                try? await Task.sleep(for:.milliseconds(1550))
+                welcome = false
+            }
+        }
+        .onChange(of:tab) { p.sound("whoosh") }
+        .onChange(of:detail?.id) { p.sound(detail == nil ? "whoosh" : "sparkle") }
+        .onChange(of:p.current?.id) {
+            if phase == .active && !expanded && !welcome && intros && !reduce {
+                flashID = UUID()
+                flash = p.current
+            } else { flash = nil }
+        }
+        .onChange(of:expanded) { flash = nil }
+        .onChange(of:intros) { flash = nil }
         .animation(reduce ? nil : .easeOut(duration:0.22),value:detail?.id ?? tab.rawValue)
         .fullScreenCover(isPresented:$expanded,onDismiss:{ p.showLyrics = false }) { NowPlaying().environmentObject(p) }
         .onChange(of:p.route,initial:true) { handleRoute() }
@@ -91,6 +145,7 @@ struct Shelf: View {
             Text(tab == .home ? greeting : tab.rawValue.capitalized).font(.brew(28,"ExtraBold")).tracking(-0.55).lineLimit(1).minimumScaleFactor(0.7)
             Spacer()
             if tab == .home || tab == .library {
+                MusicBear(playing:p.playing)
                 Button { tab = .settings } label: {
                     Text(String(p.name.prefix(1)).uppercased()).font(.brew(16,"ExtraBold")).foregroundStyle(Color.pale)
                         .frame(width:36,height:36).background(Color.mocha,in:Circle())
@@ -121,7 +176,7 @@ struct Shelf: View {
     }
     func mini(_ t:Song) -> some View {
         HStack(spacing:0) {
-            Button { expanded = true } label: { TrackLabel(song:t) }
+            Button { expanded = true } label: { TrackLabel(song:t).id(t.id).transition(.opacity.combined(with:.offset(y:6))) }.animation(reduce ? nil : .snappy(duration:0.32),value:t.id)
             Heart(song:t)
             Button { p.toggle() } label: { Glyph(p.playing ? "pause" : "play").frame(width:44,height:44) }
                 .accessibilityLabel(p.playing ? "Pause" : "Play")
@@ -249,17 +304,23 @@ struct Shelf: View {
         VStack(alignment:.leading,spacing:14) {
             Button { detail = nil } label: { Glyph("chevLeft").frame(width:44,height:44) }.accessibilityLabel("Back")
             HStack(spacing:16) {
-                Cover(song:card.tracks.first,radius:card.round ? 80 : 9,liked:card.id == "liked").frame(width:114,height:114)
+                Sleeve(card:card,spinning:p.playing && p.source == card.name)
                 VStack(alignment:.leading,spacing:5) {
-                    Text(card.name).font(.brew(22,"ExtraBold")).lineLimit(2)
+                    Group {
+                        if card.round { ArtistReveal(name:card.name) }
+                        else { Text(card.name) }
+                    }.font(.brew(22,"ExtraBold")).lineLimit(2)
                     Text(card.subtitle).font(.brew(14)).foregroundStyle(Color.latte)
+                    if card.id.hasPrefix("album:") {
+                        Text(card.albumInfo).font(.brew(12)).foregroundStyle(Color.latte)
+                    }
                     HStack {
                         Button { p.begin(card.tracks,at:0,from:card.name) } label: { Glyph("play").foregroundStyle(Color.ink).frame(width:44,height:44).background(Color.rose,in:Circle()) }.accessibilityLabel("Play")
                         Button { p.begin(card.tracks,at:0,from:card.name,shuffle:true) } label: { Glyph("shuffle").frame(width:44,height:44) }.accessibilityLabel("Shuffle")
                     }.disabled(card.tracks.isEmpty)
                 }
             }
-            SongRows(tracks:card.tracks,label:card.name)
+            SongRows(tracks:card.tracks,label:card.name,entrance:true)
         }
     }
     var upload:some View {

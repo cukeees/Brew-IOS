@@ -53,6 +53,21 @@ import MediaPlayer
     @Published var queue = [Song]()
     @Published var index = 0
     private let audio = AVQueuePlayer()
+    var isRunning:Bool { audio.rate != 0 }
+    var mobileVideos = Set<String>()
+    @Published var celebration = 0
+    private weak var monitored:AVPlayerItem?
+    private func monitor(_ item:AVPlayerItem) {
+        guard UserDefaults.standard.object(forKey:"audioAnalysis") as? Bool != false else { return }
+        guard monitored !== item else { return }
+        monitored = item
+        Task { [weak self, weak item] in
+            guard let asset = item?.asset,
+                  let tracks = try? await asset.loadTracks(withMediaType:.audio),
+                  let first = tracks.first, let item, self?.audio.currentItem === item else { return }
+            BrewMonitor(item,first)
+        }
+    }
     private var observer: NSKeyValueObservation?
     private var clock: Any?
     private var pending = Set<String>()
@@ -70,6 +85,8 @@ import MediaPlayer
             Song(id: String(i), akey: "", cover: nil,
                  m: Song.Meta(title: title, artist: ["Simo", "Bear", "Cookie"][i % 3], album: ["Late Shift", "Café au lait", "Sunday Club"][i % 3], lyricsOffset: nil), addedAt: nil)
         }
+        if ProcessInfo.processInfo.arguments.contains("-video") { songs[0].video = "preview" }
+        songs[0].hasLyrics = true
         mixes = [Mix(id: "demo", name: "Late nights", ids: ["2","1","4"])]
         likes = ["0","4"]
         recent = ["1":9,"3":8,"2":5,"4":4]
@@ -108,7 +125,7 @@ import MediaPlayer
         rc.previousTrackCommand.addTarget { [weak self] _ in Task { @MainActor in self?.previous() }; return .success }
     }
     func resume() {
-        if audio.currentItem == nil { start(queue, at: index) } else { audio.play() }
+        if audio.currentItem == nil { start(queue, at: index) } else { BrewSounds.shared.stop(); audio.play() }
     }
     func refresh(password:String? = nil) async {
         if preview { return }
@@ -118,6 +135,7 @@ import MediaPlayer
         do {
             if let password { _ = try await API.call("/api/enter",["password":password,"device":"Brew iOS"]) }
             let data = try await API.library()
+            mobileVideos = Set(data.vm ?? [])
             installTracks(data.tracks)
             changeCursor = max(changeCursor, data.tracks.compactMap { $0.updated }.max() ?? 0)
             name = data.me?.name ?? "Brew"
@@ -141,6 +159,7 @@ import MediaPlayer
     func reset() {
         session = UUID(); changeCursor = 0; showLyrics = false; route = nil
         signedIn = false
+        mobileVideos.removeAll()
         audio.pause(); audio.removeAllItems(); items.removeAll()
         repeatMode = 0; audio.actionAtItemEnd = .advance; speed = 1; audio.defaultRate = 1
         playing = false; seconds = 0; duration = 0; index = 0
@@ -164,7 +183,7 @@ import MediaPlayer
         do {
             if !preview { _ = try await API.call("/api/like",["id":id,"on":on]) }
             guard session == owner else { return }
-            if on { likes.insert(id); likedAt[id] = Date().timeIntervalSince1970 * 1000 } else { likes.remove(id) }
+            if on { celebration += 1; sound("pop"); likes.insert(id); likedAt[id] = Date().timeIntervalSince1970 * 1000 } else { likes.remove(id) }
         } catch { message = error.localizedDescription }
     }
     func begin(_ tracks:[Song], at i:Int, from label:String, shuffle:Bool = false, position:Double = 0) {
@@ -231,7 +250,7 @@ import MediaPlayer
         audio.pause(); audio.removeAllItems(); items.removeAll()
         jump = 0; heard = 0; lastTime = 0; counted = false
         queue = tracks; index = i; current = tracks[i]; seconds = 0; duration = 0
-        fill(); audio.play(); publish()
+        fill(); BrewSounds.shared.stop(); audio.play(); publish()
     }
     func fill() {
         let cookies = HTTPCookieStorage.shared.cookies(for:API.root) ?? []
@@ -257,6 +276,7 @@ import MediaPlayer
         guard let item = audio.currentItem, let i = items[ObjectIdentifier(item)] else {
             playing = false; publish(); return
         }
+        monitor(item)
         items = items.filter { $0.value >= i }
         if index != i { heard = 0; lastTime = 0; counted = false; jump = 0 }
         guard queue.indices.contains(i) else { return }
@@ -311,12 +331,12 @@ import MediaPlayer
     }
     func toggle() {
         if audio.currentItem == nil { start(queue,at:index) }
-        else if audio.rate > 0 { audio.pause() } else { audio.play() }
+        else if audio.rate > 0 { audio.pause() } else { BrewSounds.shared.stop(); audio.play() }
         playing = audio.rate > 0; publish()
     }
     func next() {
         if index+1 < queue.count {
-            if audio.items().count > 1 { audio.advanceToNextItem(); syncItem(); audio.play() }
+            if audio.items().count > 1 { audio.advanceToNextItem(); syncItem(); BrewSounds.shared.stop(); audio.play() }
             else { start(queue,at:index+1) }
         } else if repeatMode == 2 { start(queue,at:0) }
     }

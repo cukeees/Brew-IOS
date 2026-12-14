@@ -5,7 +5,10 @@ struct Song: Identifiable, Decodable {
         var albumArtist: String? = nil
         var genre: String? = nil
         var track: Int? = nil
-        enum CodingKeys: String, CodingKey { case title, artist, album, lyricsOffset, albumArtist, genre, track }
+        var videoOffset: Double? = nil
+        var duration: Double? = nil
+        var year: String? = nil
+        enum CodingKeys: String, CodingKey { case title, artist, album, lyricsOffset, albumArtist, genre, track, trackNo, videoOffset, duration, year }
         init(title: String?, artist: String?, album: String?, lyricsOffset: Double?) {
             self.title = title; self.artist = artist; self.album = album; self.lyricsOffset = lyricsOffset
         }
@@ -15,7 +18,11 @@ struct Song: Identifiable, Decodable {
                       album: try? c.decode(String.self, forKey: .album), lyricsOffset: try? c.decode(Double.self, forKey: .lyricsOffset))
             genre = try? c.decode(String.self, forKey: .genre)
             albumArtist = try? c.decode(String.self, forKey: .albumArtist)
-            track = try? c.decode(Int.self, forKey: .track)
+            track = (try? c.decode(Int.self,forKey:.trackNo)) ?? (try? c.decode(Int.self,forKey:.track))
+            videoOffset = try? c.decode(Double.self,forKey:.videoOffset)
+            duration = try? c.decode(Double.self,forKey:.duration)
+            year = try? c.decode(String.self,forKey:.year)
+            if let n = try? c.decode(Int.self,forKey:.year) { year = String(n) }
         }
      }
     let id, akey: String
@@ -23,6 +30,8 @@ struct Song: Identifiable, Decodable {
     let m: Meta
     let addedAt: Double?
     var updated: Double? = nil
+    var video: String? = nil
+    var hasLyrics: Bool? = nil
     var title: String { m.title ?? "Untitled" }
     var artist: String { m.artist ?? "Unknown artist" }
     var art: URL? { cover.map { API.root.appendingPathComponent("m/c/" + $0 + ".t") } }
@@ -45,6 +54,7 @@ struct Library: Decodable {
             last = try row.decodeIfPresent(Double.self) ?? 0
         }
     }
+    var vm: [String]? = nil
     let tracks: [Song]
     let playlists: [Mix]
     let state: [Status]
@@ -134,3 +144,15 @@ struct Catalog {
     }
 }
 struct LyricHit: Decodable, Identifiable { let id, line: String; let start: Double? }
+
+extension CollectionCard {
+    var albumInfo:String {
+        var parts = [String]()
+        if let year = tracks.first?.m.year, !year.isEmpty { parts.append(year) }
+        parts.append(Self.count(tracks.count))
+        let times = tracks.compactMap { $0.m.duration }
+        let total = times.reduce(0,+)
+        if times.count == tracks.count && total >= 60 && total < 1e9 { parts.append("\(Int(total/60)) min") }
+        return parts.joined(separator:" · ")
+    }
+}

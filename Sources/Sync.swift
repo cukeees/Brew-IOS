@@ -29,6 +29,7 @@ extension Player {
                 let data = try await API.library()
                 try Task.checkCancellation()
                 guard syncID == originalSession, signedIn, !busy else { return }
+                mobileVideos = Set(data.vm ?? [])
                 installTracks(data.tracks)
             }
             changeCursor = max(changeCursor,delta.now)

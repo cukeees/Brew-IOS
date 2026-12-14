@@ -157,6 +157,7 @@ struct ListeningSettings:View {
                     .text(active:true,past:false,plain:false,time:0,pink:pink,reduced:true)
                     .font(.brew(CGFloat(size),"ExtraBold"))
             }.padding().background(Color.mocha,in:RoundedRectangle(cornerRadius:16))
+            BrewExtras()
             Link("Brew on the web ↗",destination:URL(string:"https://cukees.com/app")!).foregroundStyle(Color.pale)
             Button("Sign out") { confirm = true }.foregroundStyle(Color.latte)
                 .confirmationDialog("Sign out of Brew?",isPresented:$confirm,titleVisibility:.visible) {

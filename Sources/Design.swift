@@ -59,7 +59,15 @@ struct TrackLabel: View {
             Cover(song:song).frame(width:48,height:48)
             VStack(alignment:.leading,spacing:3) {
                 SongTitle(song:song,active:active).font(.brew(15))
-                Text(detail ?? song.artist).font(.brew(13,"Regular")).foregroundStyle(Color.faded)
+                HStack(spacing:4) {
+                    if song.hasLyrics == true || song.video != nil {
+                        Text(song.video != nil ? "VIDEO" : "LYRICS")
+                            .font(.brew(9,"ExtraBold")).foregroundStyle(Color.pale)
+                            .padding(.horizontal,4).padding(.vertical,2).background(Color.rose.opacity(0.14),in:RoundedRectangle(cornerRadius:3))
+                            .fixedSize()
+                    }
+                    Text(detail ?? song.artist).font(.brew(13,"Regular")).foregroundStyle(Color.faded)
+                }
             }.lineLimit(1)
             Spacer(minLength:0)
         }.contentShape(Rectangle())
@@ -67,6 +75,8 @@ struct TrackLabel: View {
 }
 
 struct Heart: View {
+    @Environment(\.accessibilityReduceMotion) var reduce
+    @State private var popped = false
     @EnvironmentObject var p: Player
     let song:Song
     var body: some View {
@@ -74,7 +84,9 @@ struct Heart: View {
         Button { Task { await p.like(song) } } label: {
             Glyph(liked ? "heartFill" : "heart",24).foregroundStyle(liked ? Color.rose : .cream)
                 .frame(width:44,height:44).contentShape(Rectangle())
-        }.accessibilityLabel(liked ? "Unlike" : "Like").sensoryFeedback(.selection,trigger:liked)
+        }.overlay { if popped && !reduce { HeartPop() } }
+        .onChange(of:liked) { popped = liked }
+        .accessibilityLabel(liked ? "Unlike" : "Like").sensoryFeedback(.selection,trigger:liked)
     }
 }
 struct SongMenu: View {
@@ -93,6 +105,7 @@ struct SongRows: View {
     @EnvironmentObject var p:Player
     let tracks:[Song]
     let label:String
+    var entrance = false
     var body: some View {
         LazyVStack(spacing:0) {
             ForEach(tracks.indices,id:\.self) { i in
@@ -104,7 +117,10 @@ struct SongRows: View {
                     if p.current?.id == t.id { Meter(playing:p.playing) }
                     if p.likes.contains(t.id) { Glyph("heartFill",15).foregroundStyle(Color.rose) }
                     SongMenu(song:t).foregroundStyle(Color.faded)
-                }.frame(minHeight:62).padding(.leading,4)
+                }.frame(minHeight:62).padding(.leading,6)
+                .background { if p.current?.id == t.id { RoundedRectangle(cornerRadius:7).fill(Color.rose.opacity(0.12)) } }
+                .overlay(alignment:.leading) { if p.current?.id == t.id { Capsule().fill(Color.rose).frame(width:2,height:46) } }
+                .modifier(Rise(index:entrance ? i : 99))
             }
         }
     }

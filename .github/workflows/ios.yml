@@ -31,7 +31,7 @@ jobs:
             local name="$1"
             shift
             xcrun simctl launch "$device" com.cukees.brew -previewLibrary "$@"
-            sleep 4
+            sleep 6
             xcrun simctl io "$device" screenshot "Screens/$name.png"
             xcrun simctl terminate "$device" com.cukees.brew
           }
@@ -46,6 +46,19 @@ jobs:
           capture Player -player
           capture Lyrics -player -lyrics
           capture Queue -player -queue
+          capture Video -player -video
+          for file in brew-{tick,untick,sparkle,pop,whoosh}.wav Clock.mp4; do
+            test -s "build/Build/Products/Debug-iphonesimulator/Brew.app/$file"
+          done
+          xcrun simctl io "$device" recordVideo --codec=h264 Screens/Motion.mp4 &
+          recorder=$!
+          sleep 1
+          xcrun simctl launch "$device" com.cukees.brew -previewLibrary -motion
+          sleep 12
+          kill -INT "$recorder" || true
+          wait "$recorder" || true
+          xcrun simctl terminate "$device" com.cukees.brew
+          test -s Screens/Motion.mp4
       - uses: actions/upload-artifact@v4
         with:
           name: Brew-preview
