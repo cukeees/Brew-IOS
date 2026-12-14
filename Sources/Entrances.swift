@@ -94,7 +94,7 @@ struct Sleeve:View {
                     .rotationEffect(.degrees(tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:6)*60))
                 }.offset(x:shown ? 43 : 3)
             }
-            Cover(song:card.tracks.first,radius:card.round ? 80 : 9,liked:card.id == "liked").frame(width:114,height:114)
+            Cover(song:card.faceSong,radius:card.round ? 80 : 9,liked:card.id == "liked").frame(width:114,height:114)
                 .shadow(color:.black.opacity(0.4),radius:9,y:6)
                 .blur(radius:card.round && !shown ? 12 : 0)
                 .scaleEffect(shown ? 1 : 0.87)
@@ -127,14 +127,16 @@ struct BrewExtras:View {
     @AppStorage("brewVideo") var video = true
     @AppStorage("lockLyrics") var lockLyrics = true
     @AppStorage("songAura") var aura = true
+    @AppStorage("brewHaptics") var haptics = true
+    @AppStorage("brewBeat") var beat = true
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
             Text("Lock Screen").font(.brew(20,"ExtraBold"))
             VStack(alignment:.leading,spacing:12) {
                 Toggle("Lyrics on the Lock Screen",isOn:$lockLyrics)
-                Text("The line being sung shows on your Lock Screen and in the Dynamic Island while Brew plays. Start a song with Brew open; it then follows every song by itself. Needs a build with Brew widgets.").font(.brew(13)).foregroundStyle(Color.latte)
+                Text("The line being sung shows big on the Lock Screen player, in Control Center, in the car and on your Apple Watch, with the song and artist underneath. Works with songs that have timed lyrics.").font(.brew(13)).foregroundStyle(Color.latte)
             }.padding().background(Color.mocha,in:RoundedRectangle(cornerRadius:16))
-            .onChange(of:lockLyrics) { if lockLyrics { p.liveUpdate() } else { LiveLyrics.shared.stop() } }
+            .onChange(of:lockLyrics) { p.liveUpdate() }
             Text("Sounds & motion").font(.brew(20,"ExtraBold"))
             VStack(alignment:.leading,spacing:12) {
                 Picker("Crossfade",selection:$p.crossfade) {
@@ -142,6 +144,9 @@ struct BrewExtras:View {
                     ForEach([1,2,3,4,6],id:\.self) { n in Text("\(n) seconds").tag(n) }
                 }.pickerStyle(.menu)
                 Text("Off: each song starts the moment the last one ends, with no gap. On: the next song fades in over the end of this one (uses more data).").font(.brew(13)).foregroundStyle(Color.latte)
+                Toggle("Haptics",isOn:$haptics)
+                Toggle("Feel the beat",isOn:$beat)
+                Text("Haptics are the little taps you feel from the phone. Feel the beat knocks along with the kick drum while the player is open (songs with a bass map from Brew on your PC).").font(.brew(13)).foregroundStyle(Color.latte)
                 Toggle("Interface sounds",isOn:$sounds)
                 Text("Soft taps and chimes while music is paused.").font(.brew(13)).foregroundStyle(Color.latte)
                 Toggle("Opening animations",isOn:$intros)

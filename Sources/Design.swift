@@ -1,5 +1,6 @@
 import UIKit
 import SwiftUI
+import UIKit.UIGestureRecognizerSubclass
 
 extension Color {
     init(brew hex: Int) {
@@ -39,7 +40,7 @@ struct Cover: View {
                 LinearGradient(colors:[.rose,Color(brew:0x6b3a52)],startPoint:.topLeading,endPoint:.bottomTrailing)
                 GeometryReader { g in Glyph("heartFill",g.size.width*0.4).foregroundStyle(.white).frame(maxWidth:.infinity,maxHeight:.infinity) }
             } else if let song {
-                AsyncImage(url:large ? song.cover.map { API.root.appendingPathComponent("m/c/"+$0) } : song.art,transaction:Transaction(animation:.easeOut(duration:0.16))) { phase in
+                AsyncImage(url:Cover.url(song,large:large),transaction:Transaction(animation:.easeOut(duration:0.16))) { phase in
                     if let image = phase.image { image.resizable().scaledToFill() }
                     else {
                         CoverFallback(song:song)
@@ -47,6 +48,19 @@ struct Cover: View {
                 }
             } else { Glyph("music").foregroundStyle(Color.faded) }
         }.clipShape(RoundedRectangle(cornerRadius:radius))
+    }
+}
+
+extension Cover {
+    // Downloaded covers come from the iPhone; the big one falls back to the small one when offline.
+    @MainActor static func url(_ song:Song,large:Bool) -> URL? {
+        guard let key = song.cover else { return nil }
+        if let local = Downloads.coverURL(key,large:large) { return local }
+        if large {
+            if Downloads.shared.offline, let thumb = Downloads.coverURL(key,large:false) { return thumb }
+            return API.root.appendingPathComponent("m/c/"+key)
+        }
+        return song.art
     }
 }
 
@@ -66,6 +80,7 @@ struct TrackLabel: View {
                             .padding(.horizontal,4).padding(.vertical,2).background(Color.rose.opacity(0.14),in:RoundedRectangle(cornerRadius:3))
                             .fixedSize()
                     }
+                    DownloadMark(id:song.id)
                     Text(detail ?? song.artist).font(.brew(13,"Regular")).foregroundStyle(Color.faded)
                 }
             }.lineLimit(1)
@@ -95,7 +110,12 @@ struct SongMenu: View {
     var body: some View {
         Menu {
             Button("Play next", systemImage:"text.insert") { p.playNext(song) }
-            Button("Add to queue",systemImage:"text.append") { p.append(song) }
+            Button("Add to queue",systemImage:"text.append") { p.append(song); p.note("Added to queue") }
+            if Downloads.shared.has(song.id) {
+                Button("Remove download",systemImage:"trash") { Downloads.shared.remove([song]) }
+            } else {
+                Button("Download",systemImage:"arrow.down.circle") { Downloads.shared.download([song]) }
+            }
             Button(p.likes.contains(song.id) ? "Unlike" : "Like",systemImage:"heart") { Task { await p.like(song) } }
         } label: { Glyph("more").frame(width:44,height:44).contentShape(Rectangle()) }.accessibilityLabel("More for "+song.title)
     }
@@ -114,7 +134,10 @@ struct SongRows: View {
                 // Only light up the playing song in the list it is playing from (a playlist, not also its album).
                 let here = p.current?.id == t.id && p.source == label
                 HStack(spacing:4) {
-                    Button { p.begin(tracks,at:i,from:label) } label: {
+                    Button {
+                        guard !p.justSwiped else { return }
+                        p.begin(tracks,at:i,from:label)
+                    } label: {
                         TrackLabel(song:t,active:here)
                     }
                     if here { Meter(playing:p.playing) }
@@ -129,68 +152,140 @@ struct SongRows: View {
         }
     }
 }
-// Swipe a song to the right to add it to the queue (like on the web). A short pull shows a pink
-// "Queue" pill under the row; past the line it turns solid with a little tap, and letting go adds the song.
-struct SwipeToQueue: ViewModifier {
+// Sideways swipes on song rows (0.7). On iOS 18+ a UIKit pan recognizer decides in the first few points
+// whether a drag is sideways; if not, it steps aside at once so the list scrolls normally. When it does
+// take a swipe it also cancels the touch for the row's button, so a swipe never plays the song.
+final class SidewaysPan:UIPanGestureRecognizer,UIGestureRecognizerDelegate {
+    var direction:CGFloat = 1
+    private var start:CGPoint?
+    // Gives up right away on an up/down drag, so the list scrolls with no wait. (Works even if SwiftUI
+    // takes over the delegate below.)
+    override func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent) {
+        start = touches.first?.location(in:view)
+        super.touchesBegan(touches,with:event)
+    }
+    override func touchesMoved(_ touches:Set<UITouch>,with event:UIEvent) {
+        if state == .possible, let start, let now = touches.first?.location(in:view) {
+            let dx = now.x - start.x, dy = now.y - start.y
+            if hypot(dx,dy) > 6 && !(dx * direction > 0 && abs(dx) > abs(dy) * 1.4) { state = .failed; return }
+        }
+        super.touchesMoved(touches,with:event)
+    }
+    override func reset() {
+        super.reset()
+        start = nil
+    }
+    override func shouldBeRequiredToFail(by other:UIGestureRecognizer) -> Bool {
+        other.view is UIScrollView || super.shouldBeRequiredToFail(by:other)
+    }
+    func gestureRecognizerShouldBegin(_ recognizer:UIGestureRecognizer) -> Bool {
+        let v = velocity(in:view)
+        return v.x * direction > 0 && abs(v.x) > abs(v.y) * 1.4
+    }
+    // The list's own scrolling waits only for this quick sideways check.
+    func gestureRecognizer(_ recognizer:UIGestureRecognizer,shouldBeRequiredToFailBy other:UIGestureRecognizer) -> Bool {
+        other.view is UIScrollView
+    }
+}
+@available(iOS 18.0, *)
+struct SidewaysSwipe:UIGestureRecognizerRepresentable {
+    let direction:CGFloat
+    let changed:(CGFloat) -> Void
+    let finished:(Bool) -> Void
+    func makeUIGestureRecognizer(context:Context) -> SidewaysPan {
+        let pan = SidewaysPan(target:nil,action:nil)
+        pan.direction = direction
+        pan.delegate = pan
+        return pan
+    }
+    func handleUIGestureRecognizerAction(_ pan:SidewaysPan,context:Context) {
+        switch pan.state {
+        case .began,.changed: changed(pan.translation(in:pan.view).x)
+        case .ended: finished(true)
+        case .cancelled,.failed: finished(false)
+        default: break
+        }
+    }
+}
+
+// Shared by "swipe right to queue" and "swipe left to remove".
+struct SwipeRow:ViewModifier {
+    let direction:CGFloat
+    let icon:String
+    let label:String
+    let action:() -> Void
     @EnvironmentObject var p:Player
     @Environment(\.accessibilityReduceMotion) private var reduce
-    let song:Song
     @State private var shift:CGFloat = 0
     @State private var armed = false
     @State private var tracking = false
     @State private var decided = false
     @GestureState private var dragging = false
-    private func settle() {
+    private var line:CGFloat { direction > 0 ? 76 : 86 }
+    private func move(_ dx:CGFloat) {
+        p.lastSwipe = Date()
+        shift = direction > 0 ? max(0,min(120,dx * 0.8)) : min(0,max(-130,dx * 0.8))
+        let ready = abs(shift) >= line
+        if ready != armed { armed = ready }
+    }
+    private func settle(_ done:Bool) {
+        let fire = done && armed
+        if tracking || decided || shift != 0 { p.lastSwipe = Date() }
         tracking = false
         decided = false
         armed = false
         withAnimation(reduce ? nil : .spring(response:0.32,dampingFraction:0.78)) { shift = 0 }
+        if fire { action() }
     }
-    func body(content:Content) -> some View {
-        content
+    private var pill:some View {
+        HStack(spacing:6) {
+            Image(systemName:icon).font(.system(size:13,weight:.bold))
+            Text(label).font(.brew(13,"ExtraBold"))
+        }
+        .foregroundStyle(armed ? Color.ink : Color.pale)
+        .padding(.horizontal,12).padding(.vertical,7)
+        .background(armed ? Color.rose : Color.rose.opacity(0.16),in:Capsule())
+        .scaleEffect(armed && !reduce ? 1.06 : 1)
+        .opacity(Double(min(1,abs(shift)/36)))
+        .animation(reduce ? nil : .snappy(duration:0.18),value:armed)
+    }
+    @ViewBuilder func body(content:Content) -> some View {
+        let base = content
             .offset(x:shift)
-            .background(alignment:.leading) {
-                if shift > 2 {
-                    HStack(spacing:6) {
-                        Glyph("queue",15)
-                        Text("Queue").font(.brew(13,"ExtraBold"))
-                    }
-                    .foregroundStyle(armed ? Color.ink : Color.pale)
-                    .padding(.horizontal,12).padding(.vertical,7)
-                    .background(armed ? Color.rose : Color.rose.opacity(0.16),in:Capsule())
-                    .scaleEffect(armed && !reduce ? 1.06 : 1)
-                    .opacity(Double(min(1,shift/36)))
-                    .padding(.leading,8)
-                    .animation(reduce ? nil : .snappy(duration:0.18),value:armed)
-                }
+            .background(alignment:direction > 0 ? .leading : .trailing) {
+                if abs(shift) > 2 { pill.padding(direction > 0 ? .leading : .trailing,8) }
             }
-            .simultaneousGesture(
+            .sensoryFeedback(.impact(weight:.medium),trigger:armed) { _,now in now }
+        if #available(iOS 18.0, *) {
+            base.gesture(SidewaysSwipe(direction:direction,changed:{ move($0) },finished:{ settle($0) }))
+        } else {
+            base.simultaneousGesture(
                 DragGesture(minimumDistance:16)
                     .updating($dragging) { _,state,_ in state = true }
                     .onChanged { v in
                         let dx = v.translation.width, dy = v.translation.height
-                        // Only clearly sideways drags to the right; up and down stays scrolling.
                         if !decided {
                             decided = true
-                            tracking = dx > 0 && dx > abs(dy) * 1.6
+                            tracking = dx * direction > 0 && abs(dx) > abs(dy) * 1.6
                         }
                         guard tracking else { return }
-                        shift = max(0,min(120,dx * 0.8))
-                        let ready = shift >= 76
-                        if ready != armed { armed = ready }
+                        move(dx)
                     }
-                    .onEnded { _ in
-                        if tracking && armed {
-                            let idle = !p.loaded
-                            p.append(song)
-                            p.note(idle ? "Playing " + song.title : "Added to queue")
-                        }
-                        settle()
-                    }
+                    .onEnded { _ in settle(true) }
             )
-            // If the system takes the touch over (scrolling, a call), slide back without queueing.
-            .onChange(of:dragging) { _,now in if !now && (tracking || decided) { settle() } }
-            .sensoryFeedback(.impact(weight:.medium),trigger:armed) { _,now in now }
+            .onChange(of:dragging) { _,now in if !now && (tracking || decided) { settle(false) } }
+        }
+    }
+}
+struct SwipeToQueue:ViewModifier {
+    @EnvironmentObject var p:Player
+    let song:Song
+    func body(content:Content) -> some View {
+        content.modifier(SwipeRow(direction:1,icon:"text.append",label:"Queue") {
+            let idle = !p.loaded
+            p.append(song)
+            p.note(idle ? "Playing " + song.title : "Added to queue")
+        })
     }
 }
 

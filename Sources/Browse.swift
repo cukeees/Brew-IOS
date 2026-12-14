@@ -31,7 +31,7 @@ struct CardShelf:View {
             LazyHStack(spacing:14) {
                 ForEach(cards) { c in
                     Button { detail = c } label: {
-                        Tile(song:c.tracks.first,name:c.name,subtitle:c.subtitle,round:c.round).frame(width:138)
+                        Tile(song:c.faceSong,name:c.name,subtitle:c.subtitle,round:c.round).frame(width:138)
                     }
                 }
             }.padding(.horizontal,16)
@@ -66,7 +66,7 @@ struct LibraryPage:View {
     var body:some View {
         ScrollView(.horizontal,showsIndicators:false) {
             HStack(spacing:8) {
-                ForEach(["Playlists","Albums","Artists","Songs"],id:\.self) { name in
+                ForEach(["Playlists","Albums","Artists","Songs","Downloads"],id:\.self) { name in
                     Button(name) { category = name }.font(.brew(14)).padding(.horizontal,14).frame(height:34)
                         .foregroundStyle(category == name ? Color.ink : .latte).background(category == name ? Color.rose : .mocha,in:Capsule())
                 }
@@ -76,7 +76,7 @@ struct LibraryPage:View {
             ForEach(playlists) { card in
                 Button { detail = card } label: {
                     HStack(spacing:12) {
-                        Cover(song:card.tracks.first,liked:card.id == "liked").frame(width:48,height:48)
+                        Cover(song:card.faceSong,liked:card.id == "liked").frame(width:48,height:48)
                         VStack(alignment:.leading,spacing:3) {
                             Text(card.name).lineLimit(1)
                             Text(card.subtitle).font(.brew(13,"Regular")).foregroundStyle(Color.faded)
@@ -95,6 +95,8 @@ struct LibraryPage:View {
                 Button("Cancel",role:.cancel) {}
                 Button("Create") { Task { await p.createPlaylist(title) } }
             }
+        } else if category == "Downloads" {
+            DownloadsPage()
         } else if category == "Songs" {
             let tracks = sorted
             ScrollView(.horizontal,showsIndicators:false) {
@@ -124,7 +126,7 @@ struct LibraryPage:View {
             if cards.isEmpty { Text("No \(category.lowercased()) yet").foregroundStyle(Color.latte) }
             LazyVGrid(columns:[GridItem(.adaptive(minimum:136),spacing:14)],spacing:18) {
                 ForEach(cards) { card in
-                    Button { detail = card } label: { Tile(song:card.tracks.first,name:card.name,subtitle:card.subtitle,round:card.round) }
+                    Button { detail = card } label: { Tile(song:card.faceSong,name:card.name,subtitle:card.subtitle,round:card.round) }
                 }
             }
         }

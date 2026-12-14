@@ -5,6 +5,8 @@ struct NowPlaying: View {
     @Environment(\.dismiss) var dismiss
     @AppStorage("artBackdrop") private var backdrop = true
     @AppStorage("songAura") private var auraOn = true
+    @AppStorage("brewBeat") private var feelBeat = true
+    @State private var punch = false
     @Environment(\.accessibilityReduceMotion) private var reduce
     @GestureState private var pull:CGFloat = 0
     private var pullDown:some Gesture {
@@ -39,8 +41,13 @@ struct NowPlaying: View {
                     if mode == 0 {
                         HStack {
                             VStack(alignment:.leading,spacing:2) {
-                                SongTitle(song:t).font(.brew(22,"ExtraBold")).tracking(-0.22).contentTransition(.interpolate)
-                                Text(t.artist).font(.brew(16,"Regular")).foregroundStyle(.white.opacity(0.72))
+                                // Tap the title for its album, the artist for the artist page.
+                                Button { open(albumOf(t) ?? artistOf(t)) } label: {
+                                    SongTitle(song:t).font(.brew(22,"ExtraBold")).tracking(-0.22).contentTransition(.interpolate)
+                                }.buttonStyle(.plain).foregroundStyle(Color.cream)
+                                Button { open(artistOf(t)) } label: {
+                                    Text(t.artist).font(.brew(16,"Regular")).foregroundStyle(.white.opacity(0.72))
+                                }.buttonStyle(.plain)
                             }.lineLimit(1)
                             Spacer()
                             Heart(song:t)
@@ -52,7 +59,32 @@ struct NowPlaying: View {
                 }.padding(.horizontal,22).padding(.bottom,8)
             }
         }.buttonStyle(.plain).foregroundStyle(Color.cream)
+            .overlay { DropBurst(trigger:p.dropCount,tint:p.aura?.color ?? .rose) }
             .offset(y:reduce ? 0 : pull)
+            // The drop: the cover punches out, then settles.
+            .onChange(of:p.dropCount) {
+                withAnimation(.spring(response:0.18,dampingFraction:0.5)) { punch = true }
+                Task { @MainActor in
+                    try? await Task.sleep(for:.milliseconds(200))
+                    withAnimation(.spring(response:0.5,dampingFraction:0.6)) { punch = false }
+                }
+            }
+            // Feel the beat: a small knock from the phone on every kick drum while the player is open.
+            .task(id:"\(p.current?.id ?? "")|\(p.playing)|\(p.beatReady)|\(feelBeat)") {
+                guard feelBeat, p.playing, p.beatReady else { return }
+                Haptics.prepare()
+                var average = 0.3, last = 0.0
+                while !Task.isCancelled {
+                    let level = p.bass(at:p.lyricTime)
+                    average += (level - average) * 0.08
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if level > 0.55 && level > average * 1.35 + 0.08 && now - last > 0.24 {
+                        last = now
+                        Haptics.beat(level)
+                    }
+                    do { try await Task.sleep(for:.milliseconds(30)) } catch { return }
+                }
+            }
             .animation(reduce || pull > 0 ? nil : .snappy(duration:0.24),value:pull)
             .alert("Brew",isPresented:Binding(get:{ p.message != nil },set:{ if !$0 { p.message = nil } })) {
                 Button("OK") { p.message = nil }
@@ -68,15 +100,33 @@ struct NowPlaying: View {
                 #endif
             }
     }
+    private func albumOf(_ t:Song) -> String? {
+        p.catalog.albums.first { card in card.tracks.contains { $0.id == t.id } }?.id
+    }
+    private func artistOf(_ t:Song) -> String? {
+        let id = "artist:" + Song.key(t.mainArtist)
+        return p.catalog.artists.contains { $0.id == id } ? id : nil
+    }
+    private func open(_ id:String?) {
+        guard let id else { return }
+        p.sound("whoosh")
+        p.route = "card:" + id
+    }
     @ViewBuilder private func media(_ t:Song) -> some View {
         if video, let key = t.video, !key.isEmpty {
             BrewMovie(key:key,mobile:p.mobileVideos.contains(key),offset:t.m.videoOffset ?? 0,clock:p.progress)
                 .id(key).padding(.vertical,10)
         } else {
-                            Cover(song:t,large:true,radius:10).id(t.id).shadow(color:.black.opacity(0.45),radius:25,y:20)
+                            Tilted { Cover(song:t,large:true,radius:10) }.id(t.id)
+                                .modifier(BeatPulse())
+                                .scaleEffect(punch && !reduce ? 1.09 : 1)
+                                .shadow(color:.black.opacity(0.45),radius:25,y:20)
                                 .scaleEffect(p.playing || reduce ? 1 : 0.94)
                                 .animation(reduce ? nil : .snappy(duration:0.33),value:p.playing)
-                                .transition(.opacity)
+                                // Next slides in from the right, previous from the left.
+                                .transition(reduce ? AnyTransition.opacity : AnyTransition.asymmetric(
+                                    insertion:.offset(x:70*p.skipDirection).combined(with:.opacity).combined(with:.scale(scale:0.9)),
+                                    removal:.offset(x:-70*p.skipDirection).combined(with:.opacity).combined(with:.scale(scale:0.9))))
                                 .padding(.vertical,10).gesture(DragGesture(minimumDistance:35).onEnded { v in
                                     if v.translation.height > 75 { dismiss() }
                                     else if v.translation.width < -50 { p.next() }
@@ -395,7 +445,13 @@ struct LyricView: View {
                     load(demo,timed:true)
                     return
                 }
-                let data = try await API.call("/api/lyrics/" + song.id)
+                // Downloaded lyrics when there's no internet.
+                let data:Data
+                do { data = try await API.call("/api/lyrics/" + song.id) }
+                catch {
+                    guard let local = Downloads.localLyrics(song.id) else { throw error }
+                    data = local
+                }
                 let model = try JSONDecoder().decode(Lyrics?.self, from: data)?.model
                 load(model?.lines ?? [],timed:model?.synced == true)
                 status = "No saved lyrics"

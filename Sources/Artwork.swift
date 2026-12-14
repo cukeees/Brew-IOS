@@ -6,13 +6,19 @@ import ImageIO
 enum LockArt {
     static func load(_ key:String) async -> UIImage? {
         let root = API.root.appendingPathComponent("m/c/"+key)
-        for url in [root,root.appendingPathExtension("t")] {
+        // Downloaded covers first (no internet needed), then the web.
+        let local = [Downloads.coverURL(key,large:true),Downloads.coverURL(key,large:false)].compactMap { $0 }
+        for url in local + [root,root.appendingPathExtension("t")] {
             guard !Task.isCancelled else { return nil }
-            var request = URLRequest(url:url)
-            request.timeoutInterval = 12
-            guard let (data,response) = try? await URLSession.shared.data(for:request),
-                  (response as? HTTPURLResponse)?.statusCode == 200,
-                  let source = CGImageSourceCreateWithData(data as CFData,nil) else { continue }
+            var bytes:Data?
+            if url.isFileURL {
+                bytes = try? Data(contentsOf:url)
+            } else {
+                var request = URLRequest(url:url)
+                request.timeoutInterval = 12
+                if let got = try? await URLSession.shared.data(for:request), (got.1 as? HTTPURLResponse)?.statusCode == 200 { bytes = got.0 }
+            }
+            guard let data = bytes, let source = CGImageSourceCreateWithData(data as CFData,nil) else { continue }
             let options:[CFString:Any] = [kCGImageSourceCreateThumbnailFromImageAlways:true,
                 kCGImageSourceThumbnailMaxPixelSize:1024,kCGImageSourceCreateThumbnailWithTransform:true,
                 kCGImageSourceShouldCacheImmediately:true]

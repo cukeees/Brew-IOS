@@ -123,6 +123,8 @@ struct BrewLyricsLive:Widget {
 
 @main struct BrewWidgetBundle:WidgetBundle {
     var body:some Widget {
+        BrewNowWidget()
+        BrewRecentWidget()
         BrewWidgets()
         BrewLyricsLive()
     }

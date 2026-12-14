@@ -160,6 +160,7 @@ struct ListeningSettings:View {
                     .font(.brew(CGFloat(size),"ExtraBold"))
             }.padding().background(Color.mocha,in:RoundedRectangle(cornerRadius:16))
             RecapShortcut()
+            DownloadSettings()
             BrewExtras()
             Link("Brew on the web ↗",destination:URL(string:"https://cukees.com/app")!).foregroundStyle(Color.pale)
             Button("Sign out") { confirm = true }.foregroundStyle(Color.latte)

@@ -4,7 +4,9 @@ import AVFoundation
 import MediaPlayer
 
 @MainActor final class Player: ObservableObject {
-    @Published var songs = [Song]() { didSet { catalog = Catalog(songs) } }
+    @Published var songs = [Song]() { didSet { catalog = Catalog(songs,art:artistArt) } }
+    // Artist photos and album artwork chosen on the web (key → picture id).
+    private var artistArt = [String:String]()
     private(set) var catalog = Catalog()
     @Published var name = "Brew"
     @Published var guest = false
@@ -35,12 +37,26 @@ import MediaPlayer
     func note(_ text:String) {
         noticeTask?.cancel()
         notice = text
+        Haptics.gentle()
         noticeTask = Task { [weak self] in
             do { try await Task.sleep(for:.seconds(1.8)) } catch { return }
             self?.notice = nil
         }
     }
     private var artTask:Task<Void,Never>?
+    // Feel the music (0.7): the song's bass map from Brew (20 values a second, made on the PC by the aligner).
+    private var beatMap = [UInt8]()
+    private var drops = [Double]()
+    private var nextDrop = 0
+    private var beatFetch:Task<Void,Never>?
+    @Published private(set) var dropCount = 0
+    @Published private(set) var beatReady = false
+    var hasBeat:Bool { !beatMap.isEmpty }
+    func bass(at time:Double) -> Double {
+        let i = Int(time * 20)
+        guard time >= 0, beatMap.indices.contains(i) else { return 0 }
+        return Double(beatMap[i]) / 255
+    }
     private var liveLines = [(start:Double,text:String)]()
     private var liveSong:String?
     private var liveFetch:Task<Void,Never>?
@@ -52,7 +68,8 @@ import MediaPlayer
             artTask?.cancel()
             artwork = nil
             guard let song = current else { aura = nil; return }
-            if oldValue?.id != song.id { loadLiveLyrics(song) }
+            if oldValue?.id != song.id { loadLiveLyrics(song); loadBeat(song) }
+            widgets()
             if let cup = BrewArt.original("cup") { artwork = LockArt.media(cup) }
             guard let key = song.cover else { aura = nil; return }
             artTask = Task { [weak self] in
@@ -60,17 +77,24 @@ import MediaPlayer
                       self?.current?.cover == key else { return }
                 self?.artwork = LockArt.media(image)
                 self?.aura = SongAura.from(image,id:key)
+                if self?.preview == false { WidgetBridge.shared.saveCover(image,key:key) }
+                self?.widgets()
                 self?.publish()
             }
         }
     }
     @Published var duration = 0.0
-    @Published var playing = false
+    @Published var playing = false { didSet { if oldValue != playing { widgets() } } }
     @Published var queue = [Song]()
     @Published var index = 0
     private var audio = AVQueuePlayer()
     var isRunning:Bool { audio.rate != 0 }
     var loaded:Bool { audio.currentItem != nil }
+    // Which way the player cover slides on a song change: +1 forward, -1 back.
+    private(set) var skipDirection:CGFloat = 1
+    // When a row was swiped a moment ago, its tap must not also play the song.
+    var lastSwipe = Date.distantPast
+    var justSwiped:Bool { Date().timeIntervalSince(lastSwipe) < 0.45 }
     var mobileVideos = Set<String>()
     @Published var celebration = 0
     private(set) var accountID:Int?
@@ -83,6 +107,7 @@ import MediaPlayer
         stopBlend()
         sleepAfterSong = true
         audio.actionAtItemEnd = .pause
+        Haptics.success()
     }
     func sleepTimer(_ minutes:Int?) {
         sleepTask?.cancel()
@@ -92,6 +117,7 @@ import MediaPlayer
             audio.actionAtItemEnd = repeatMode == 1 ? .pause : .advance
         }
         guard let minutes else { return }
+        Haptics.success()
         let interval = minutes * 60
         sleepUntil = Date().addingTimeInterval(Double(interval))
         sleepTask = Task { [weak self] in
@@ -144,6 +170,14 @@ import MediaPlayer
     }
     init() {
         observeAudio()
+        LiveLyrics.endAll() // Lock Screen cards from 0.6 (they can't update in the background)
+        BrewRemote.handler = { [weak self] command in
+            switch command {
+            case "toggle": self?.toggle()
+            case "next": self?.next()
+            default: break
+            }
+        }
         NotificationCenter.default.addObserver(forName:.AVPlayerItemDidPlayToEndTime,object:nil,queue:.main) { [weak self] note in
             guard let item = note.object as? AVPlayerItem else { return }
             Task { @MainActor in
@@ -216,8 +250,35 @@ import MediaPlayer
         defer { busy = false }
         do {
             if let password { _ = try await API.call("/api/enter",["password":password,"device":"Brew iOS"]) }
-            let data = try await API.library()
+            let raw = try await API.call("/api/library?view=phone")
+            let data = try JSONDecoder().decode(Library.self,from:raw)
+            try? raw.write(to:Downloads.libraryFile,options:.atomic)
+            Downloads.shared.offline = false
+            install(data)
+            restoreSession()
+            Task { await self.sendSavedPlays() }
+        } catch {
+            // Leaving the screen or letting go of a refresh cancels the request. That is not an error.
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+            let expired = (error as NSError).code == 401
+            if expired { reset(); if password != nil { message = error.localizedDescription }; return }
+            // No internet: open the library Brew kept from last time, so downloads still play.
+            if password == nil, !signedIn, let raw = try? Data(contentsOf:Downloads.libraryFile),
+               let data = try? JSONDecoder().decode(Library.self,from:raw) {
+                Downloads.shared.offline = true
+                install(data)
+                restoreSession()
+                return
+            }
+            if Downloads.shared.offline && signedIn { return }
+            message = error.localizedDescription
+        }
+    }
+    private func install(_ data:Library) {
             mobileVideos = Set(data.vm ?? [])
+            var pics = [String:String]()
+            for row in data.artists ?? [] { if let pic = row.avatar, !row.key.isEmpty { pics[row.key] = pic } }
+            artistArt = pics
             installTracks(data.tracks)
             changeCursor = max(changeCursor, data.tracks.compactMap { $0.updated }.max() ?? 0)
             accountID = data.me?.id
@@ -233,19 +294,35 @@ import MediaPlayer
             mixes = data.playlists
             likes = Set(data.state.filter(\.liked).map(\.id))
             signedIn = true
-            restoreSession()
-        } catch {
-            // Leaving the screen or letting go of a refresh cancels the request. That is not an error.
-            if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
-            let expired = (error as NSError).code == 401
-            if expired { reset() }
-            if password != nil || !expired { message = error.localizedDescription }
+            widgetsRecent()
+    }
+    // Home Screen widgets: what's playing and the last songs you heard.
+    func widgets() {
+        guard !preview else { return }
+        WidgetBridge.shared.update(now:current,playing:playing,line:lockLine)
+    }
+    private func widgetsRecent() {
+        guard !preview else { return }
+        let ids = recent.keys.sorted { recent[$0,default:0] > recent[$1,default:0] }.prefix(6)
+        WidgetBridge.shared.update(recent:ids.compactMap { catalog.lookup[$0] })
+    }
+    // Plays heard with no internet are kept and sent the next time Brew is online.
+    private func savePlay(_ id:String,_ at:Double) {
+        var saved = UserDefaults.standard.array(forKey:"brewPendingPlays") as? [[Any]] ?? []
+        saved.append([id,at])
+        UserDefaults.standard.set(Array(saved.suffix(500)),forKey:"brewPendingPlays")
+    }
+    private func sendSavedPlays() async {
+        guard let saved = UserDefaults.standard.array(forKey:"brewPendingPlays") as? [[Any]], !saved.isEmpty else { return }
+        UserDefaults.standard.removeObject(forKey:"brewPendingPlays")
+        for row in saved {
+            guard row.count == 2, let id = row[0] as? String, let at = row[1] as? Double else { continue }
+            if (try? await API.call("/api/play",["id":id,"at":at])) == nil { savePlay(id,at) }
         }
     }
     func reset() {
         stopBlend()
-        LiveLyrics.shared.stop()
-        liveLines = []; liveSong = nil; liveFetch?.cancel()
+        liveLines = []; liveSong = nil; liveFetch?.cancel(); lockLine = nil
         sleepTimer(nil); accountID = nil
         session = UUID(); changeCursor = 0; showLyrics = false; route = nil
         signedIn = false
@@ -351,6 +428,7 @@ import MediaPlayer
         } catch { message = error.localizedDescription; return }
         let reuseNext = i == index+1 && tracks.indices.contains(i) && queue.indices.contains(i)
             && tracks[i].id == queue[i].id && audio.items().count > 1
+        skipDirection = i >= index ? 1 : -1
         if reuseNext {
             audio.advanceToNextItem()
             index = i; queue = tracks; current = tracks[i]
@@ -376,7 +454,15 @@ import MediaPlayer
             } else {
                 url = API.root.appendingPathComponent("m/" + queue[i].akey)
             }
-            let asset = AVURLAsset(url:url,options:[AVURLAssetHTTPCookiesKey:cookies])
+            let asset:AVURLAsset
+            if !preview, let local = Downloads.shared.file(queue[i].id) {
+                // Downloaded: play the file on the iPhone (works with no internet).
+                var options = [String:Any]()
+                if let mime = local.mime, mime.hasPrefix("audio/") { options[AVURLAssetOverrideMIMETypeKey] = mime }
+                asset = AVURLAsset(url:local.url,options:options)
+            } else {
+                asset = AVURLAsset(url:url,options:[AVURLAssetHTTPCookiesKey:cookies])
+            }
             let item = AVPlayerItem(asset:asset)
             // Leave buffering to AVQueuePlayer and prepare the next asset while playing.
             item.preferredForwardBufferDuration = 0
@@ -399,6 +485,7 @@ import MediaPlayer
         if index != i { stopBlend(); heard = 0; lastTime = 0; counted = false; jump = 0 }
         guard queue.indices.contains(i) else { return }
         if index != i || current?.id != queue[i].id {
+            skipDirection = i >= index ? 1 : -1
             index = i; current = queue[i]; seconds = 0; duration = 0
         }
         fill(); publish()
@@ -422,11 +509,21 @@ import MediaPlayer
         if length.isFinite && length > 0 && duration != length { duration = length; publish() }
         if jump > 0 && duration > 0 { let t = jump; jump = 0; seek(t); return }
         liveUpdate()
+        while nextDrop < drops.count && drops[nextDrop] < seconds - 0.6 { nextDrop += 1 }
+        if nextDrop < drops.count && seconds >= drops[nextDrop] {
+            nextDrop += 1
+            if active { dropCount += 1; Haptics.drop() }
+        }
         if !counted, duration > 0, heard >= min(30,duration / 2), let id = current?.id {
             counted = true
             let now = Date().timeIntervalSince1970 * 1000
             recent[id] = now; plays[id,default:0] += 1
-            if !preview { Task { _ = try? await API.call("/api/play",["id":id,"at":now]) } }
+            widgetsRecent()
+            if !preview {
+                Task {
+                    if (try? await API.call("/api/play",["id":id,"at":now])) == nil { self.savePlay(id,now) }
+                }
+            }
         }
         if active { prepareBlend() }
         else if outgoing != nil || incoming != nil { stopBlend() }
@@ -526,15 +623,50 @@ import MediaPlayer
             }
         }
     }
+    // Where the song drops: after ~4 s of calmer bass it suddenly gets much stronger (same rule as the web).
+    static func findDrops(_ m:[UInt8]) -> [Double] {
+        guard m.count > 140 else { return [] }
+        var sum = [Double](repeating:0,count:m.count+1)
+        for i in 0..<m.count { sum[i+1] = sum[i] + Double(m[i]) }
+        var out = [Double](), last = -1_000_000
+        for i in 100..<(m.count-20) {
+            let pre = (sum[i-20] - sum[i-100]) / 80, post = (sum[i+20] - sum[i]) / 20
+            if post > 150 && post > pre * 1.8 + 20 && i - last > 500 { out.append(Double(i)/20); last = i }
+        }
+        return out
+    }
+    private func loadBeat(_ song:Song) {
+        beatFetch?.cancel()
+        beatMap = []; drops = []; nextDrop = 0
+        if beatReady { beatReady = false }
+        guard !preview else { return }
+        let id = song.id
+        beatFetch = Task { [weak self] in
+            var data = Downloads.shared.localBass(id)
+            if data == nil { data = try? await API.call("/api/bass/" + id) }
+            guard let data, !Task.isCancelled,
+                  let json = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+                  let text = json["d"] as? String, let raw = Data(base64Encoded:text) else { return }
+            let map = [UInt8](raw)
+            guard let self, self.current?.id == id else { return }
+            self.beatMap = map
+            self.beatReady = !map.isEmpty
+            self.drops = Player.findDrops(map)
+            self.nextDrop = self.drops.firstIndex { $0 > self.seconds } ?? self.drops.count
+        }
+    }
     // Lyrics on the Lock Screen: the timed lines of the playing song, fetched once per song.
     private func loadLiveLyrics(_ song:Song) {
         liveFetch?.cancel()
         liveLines = []
+        lockLine = nil
         liveSong = song.id
         guard !preview, song.hasLyrics == true else { return }
         let id = song.id
         liveFetch = Task { [weak self] in
-            guard let data = try? await API.call("/api/lyrics/" + id),
+            var fetched = try? await API.call("/api/lyrics/" + id)
+            if fetched == nil { fetched = Downloads.localLyrics(id) }
+            guard let data = fetched,
                   let model = (try? JSONDecoder().decode(Lyrics.self,from:data))?.model,
                   model.synced == true, !Task.isCancelled else { return }
             let lines:[(start:Double,text:String)] = model.lines.compactMap { line in
@@ -547,26 +679,31 @@ import MediaPlayer
             self.liveUpdate()
         }
     }
+    // Lyrics on the Lock Screen (0.7): iOS doesn't let a music app update a Live Activity from the
+    // background, but it does let it update its own "Now Playing" card. So while a timed line is sung,
+    // that card shows the line big (as the title) and "song · artist" under it. It works locked, in
+    // Control Center, in the car and on the Apple Watch.
+    private(set) var lockLine:String?
     func liveUpdate() {
         guard !preview, let t = current else { return }
-        // A hair early, so the new line lands on the Lock Screen as it is sung.
-        let offset = (t.m.lyricsOffset ?? 0) + UserDefaults.standard.double(forKey:"lyric-offset-"+t.id)
-        let time = seconds - offset + 0.15
-        var line = "♪", next = ""
-        if let i = liveLines.lastIndex(where:{ $0.start <= time }) {
-            line = liveLines[i].text
-            if i+1 < liveLines.count { next = liveLines[i+1].text }
-        } else if let first = liveLines.first {
-            next = first.text
+        var line:String?
+        if UserDefaults.standard.object(forKey:"lockLyrics") as? Bool ?? true {
+            let offset = (t.m.lyricsOffset ?? 0) + UserDefaults.standard.double(forKey:"lyric-offset-"+t.id)
+            let time = seconds - offset + 0.15
+            if let i = liveLines.lastIndex(where:{ $0.start <= time }), liveLines[i].text != "♪" {
+                line = liveLines[i].text
+            }
         }
-        let state = BrewLyricsAttributes.ContentState(title:t.title,artist:t.artist,line:line,next:next,
-            playing:audio.currentItem != nil && audio.rate > 0,elapsed:max(0,seconds),duration:max(0,duration),stamp:Date())
-        LiveLyrics.shared.show(state)
+        if line != lockLine {
+            lockLine = line
+            publish()
+        }
     }
     func publish() {
         guard let t = current else { return }
+        let sung = lockLine.map { ($0, t.title + " · " + t.artist) }
         var info:[String:Any] = [
-            MPMediaItemPropertyTitle:t.title, MPMediaItemPropertyArtist:t.artist,
+            MPMediaItemPropertyTitle:sung?.0 ?? t.title, MPMediaItemPropertyArtist:sung?.1 ?? t.artist,
             MPMediaItemPropertyPlaybackDuration:duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime:seconds,
             MPNowPlayingInfoPropertyPlaybackRate:audio.rate]
@@ -581,6 +718,7 @@ import MediaPlayer
         seconds = target
         lastTime = target
         if audio.currentItem == nil { resumeAt = target }
+        nextDrop = drops.firstIndex { $0 > target } ?? drops.count
         audio.seek(to:CMTime(seconds:target,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero)
         publish()
     }
@@ -591,6 +729,7 @@ import MediaPlayer
         playing = audio.rate > 0; publish()
     }
     func next() {
+        Haptics.tap(0.6)
         stopBlend()
         if index+1 < queue.count {
             if audio.items().count > 1 { audio.advanceToNextItem(); syncItem(); BrewSounds.shared.stop(); audio.play() }
@@ -598,6 +737,7 @@ import MediaPlayer
         } else if repeatMode == 2 { start(queue,at:0) }
     }
     func previous() {
+        Haptics.tap(0.6)
         stopBlend()
         if seconds > 3 || index == 0 { seek(0) }
         else { start(queue,at:index-1) }

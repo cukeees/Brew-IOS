@@ -1,6 +1,17 @@
-# Brew Native 0.6.0 · Windows to iPhone
+# Brew Native 0.7.0 · Windows to iPhone
 
-**Start with BREW-IOS-0.6.0.md** (next to this file): what changed in 0.5.1 and 0.6.0, the step-by-step setup for lyrics on the Lock Screen, and how to test everything.
+**Start with BREW-IOS-0.7.0.md** (next to this file): what changed, the one-time Apple setup for the Home Screen widgets (part 4), how to give Brew to friends and keep TestFlight running, and a test checklist. BREW-IOS-0.6.0.md covers the earlier versions.
+
+## What's new in 0.7.0
+
+- Scrolling reacts right away, and swiping a row to queue or remove no longer plays it.
+- Tap the title in the player for the album, and the artist for the artist page.
+- Lock Screen lyrics now use the Now Playing card (iOS doesn't let music apps update a Live Activity in the background).
+- Artist photos and album covers chosen on cukees.com show up, and "A, B" / "A feat. B" make two artists.
+- Offline downloads (songs, covers, lyrics, bass maps), an offline mode, and plays counted later.
+- Home Screen widgets: Now brewing (play/pause, next) and Recently played.
+- New app icon: the music bear.
+- Haptics, Feel the beat, drop bursts, a cover that pulses with the bass and tilts with the phone, and skip slides.
 
 ## What's new in 0.6.0
 

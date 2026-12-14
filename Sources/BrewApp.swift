@@ -54,14 +54,20 @@ struct Root: View {
             checking = false
         }
         .onOpenURL { url in
-            guard url.scheme == "cukeesbrew", let route = url.host,
-                  ["home","search","liked","shuffle","lyrics"].contains(route) else { return }
+            guard url.scheme == "cukeesbrew", let route = url.host else { return }
+            // From the Recently played widget: cukeesbrew://play/<song id>
+            if route == "play", url.pathComponents.count > 1 {
+                p.route = "play:" + url.lastPathComponent
+                return
+            }
+            guard ["home","search","liked","shuffle","lyrics"].contains(route) else { return }
             p.route = route
         }
         .task(id:phase == .active && p.signedIn && !p.preview) {
             guard phase == .active, p.signedIn, !p.preview else { return }
             while !Task.isCancelled {
-                await p.syncUploads()
+                // Back online after opening offline: load everything fresh. Otherwise just look for new uploads.
+                if Downloads.shared.offline { await p.refresh() } else { await p.syncUploads() }
                 do { try await Task.sleep(for:.seconds(30)) } catch { return }
             }
         }

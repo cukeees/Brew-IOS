@@ -2,7 +2,7 @@ import ActivityKit
 import Foundation
 import UIKit
 
-// Lyrics on the Lock Screen (0.6). One Live Activity follows whatever Brew plays.
+// Lyrics on the Lock Screen as a Live Activity (0.6, retired in 0.7 — see endAll). One Live Activity follows whatever Brew plays.
 // It is started while the app is open (Apple only allows starting one from the foreground),
 // then updated from the player clock: a new line, play/pause, or a seek. Everything else
 // (the moving progress bar) the system animates by itself, so the phone stays cool.
@@ -13,6 +13,14 @@ import UIKit
     private var chain:Task<Void,Never>?
     private var cleaned = false
     var allowed:Bool { UserDefaults.standard.object(forKey:"lockLyrics") as? Bool ?? true }
+    // Not used since 0.7: iOS refuses Live Activity updates from an app that only plays audio in the
+    // background, so the card froze on one line. Lyrics now go to the Now Playing card (Player.liveUpdate).
+    // Kept for a possible server-push version later. This ends any card still on screen.
+    static func endAll() {
+        for old in Activity<BrewLyricsAttributes>.activities {
+            Task { await old.end(nil,dismissalPolicy:.immediate) }
+        }
+    }
 
     func show(_ state:BrewLyricsAttributes.ContentState) {
         guard allowed else { stop(); return }

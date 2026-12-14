@@ -45,15 +45,57 @@ struct Song: Identifiable, Decodable {
     var artist: String { m.artist ?? "Unknown artist" }
     var leadArtist:String {
         let tag = m.albumArtist?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
-        let value = tag.isEmpty ? artist : tag
-        if value.lowercased().hasPrefix("them & i") { return "Them & I" }
-        let sep = value.range(of:#"(?i)[,;]|\s+(?:/|&|\+|x|with|\(?feat(?:uring)?\.?|ft\.?)\s+"#,options:.regularExpression)
-        let first = String(value[..<(sep?.lowerBound ?? value.endIndex)]).trimmingCharacters(in:.whitespaces)
-        return first.isEmpty ? artist : first
+        return Song.main(tag.isEmpty ? artist : tag) ?? artist
+    }
+    // The first artist of the artist tag ("Juice WRLD feat. Halsey" → "Juice WRLD"), like the web's artist pages.
+    var mainArtist:String { Song.main(artist) ?? artist }
+    static func main(_ value:String) -> String? { all(value).first }
+    // Every artist on the tag: "slayr, lucy bedroque" → slayr and lucy bedroque; "X feat. Y" → X and Y.
+    // Names that contain "&" but are one artist stay together (like the web's ONE_ARTIST list).
+    static let oneArtist = ["Them & I"]
+    static func all(_ value:String) -> [String] {
+        var text = value
+        var kept = [String]()
+        for name in oneArtist {
+            while let r = text.range(of:name,options:.caseInsensitive) {
+                kept.append(String(text[r]))
+                text.replaceSubrange(r,with:"\u{2}\(kept.count-1)\u{2}")
+            }
+        }
+        let split = text.replacingOccurrences(of:#"(?i)\s*[,;]\s*|\s+(?:/|&|\+|x|with|\(?feat(?:uring)?\.?|ft\.?)\s+"#,
+                                              with:"\u{1}",options:.regularExpression)
+        var out = [String]()
+        for piece in split.components(separatedBy:"\u{1}") {
+            var name = piece
+            for (i,original) in kept.enumerated() { name = name.replacingOccurrences(of:"\u{2}\(i)\u{2}",with:original) }
+            name = name.replacingOccurrences(of:"(",with:"").replacingOccurrences(of:")",with:"").trimmingCharacters(in:.whitespaces)
+            if !name.isEmpty && !out.contains(where:{ $0.caseInsensitiveCompare(name) == .orderedSame }) { out.append(name) }
+        }
+        return out
+    }
+    // The website's lookup key for names: lower case, no accents, letters and digits only.
+    static func key(_ value:String) -> String {
+        let folded = value.folding(options:[.diacriticInsensitive,.caseInsensitive],locale:nil).lowercased()
+        return String(folded.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init))
+    }
+    // The same song with another picture (artist photo or album artwork chosen on the web).
+    func pictured(_ key:String) -> Song {
+        Song(id:id,akey:akey,cover:key,m:m,addedAt:addedAt,updated:updated,video:video,hasLyrics:hasLyrics)
     }
     var art: URL? { cover.map { API.root.appendingPathComponent("m/c/" + $0 + ".t") } }
 }
 struct Mix: Decodable, Identifiable { let id, name: String; let ids: [String] }
+// Pictures chosen on the web: ["juicewrld", {"avatarId": "…"}] for artists, "album:<album>|<artist>" for albums.
+struct ArtistArt: Decodable {
+    let key: String
+    let avatar: String?
+    private struct Pics: Decodable { let avatarId: String? }
+    init(from decoder: Decoder) throws {
+        var row = try decoder.unkeyedContainer()
+        key = (try? row.decode(String.self)) ?? ""
+        avatar = (try? row.decode(Pics.self))?.avatarId
+    }
+}
 struct Library: Decodable {
     struct Account: Decodable { let name: String; let kind: String?; let id:Int? }
     let me: Account?
@@ -72,6 +114,7 @@ struct Library: Decodable {
         }
     }
     var vm: [String]? = nil
+    var artists: [ArtistArt]? = nil
     let tracks: [Song]
     let playlists: [Mix]
     let state: [Status]
@@ -125,6 +168,9 @@ enum API {
 struct CollectionCard: Identifiable {
     let id, name, subtitle: String
     let tracks: [Song]
+    var face: Song? = nil
+    // What the tile shows: the picture chosen on the web, else the first song.
+    var faceSong: Song? { face ?? tracks.first }
     var round: Bool { id.hasPrefix("artist:") }
     static func count(_ n: Int) -> String { "\(n) song" + (n == 1 ? "" : "s") }
 }
@@ -134,7 +180,7 @@ struct Catalog {
     var albums = [CollectionCard]()
     var artists = [CollectionCard]()
     var picks = [String]()
-    init(_ songs: [Song] = []) {
+    init(_ songs: [Song] = [], art: [String:String] = [:]) {
         var counts = [String:Int]()
         for t in songs {
             lookup[t.id] = t
@@ -158,15 +204,35 @@ struct Catalog {
                 let order = a.title.localizedStandardCompare(b.title)
                 return order == .orderedSame ? a.id < b.id : order == .orderedAscending
             }
-            albums.append(CollectionCard(id:"album:"+key, name:name, subtitle:first.leadArtist, tracks:ordered))
+            var card = CollectionCard(id:"album:"+key, name:name, subtitle:first.leadArtist, tracks:ordered)
+            if let pic = art["album:" + Song.key(name) + "|" + Song.key(first.leadArtist)], let lead = ordered.first {
+                card.face = lead.pictured(pic)
+            }
+            albums.append(card)
         }
         albums.sort { a,b in
             let x = a.tracks.compactMap { $0.addedAt }.max() ?? 0
             let y = b.tracks.compactMap { $0.addedAt }.max() ?? 0
             return x == y ? a.id < b.id : x > y
         }
-        for (key, tracks) in Dictionary(grouping:songs, by:{ $0.artist.lowercased() }) {
-            artists.append(CollectionCard(id:"artist:"+key, name:tracks[0].artist, subtitle:CollectionCard.count(tracks.count), tracks:tracks))
+        // One page per artist. A song by "slayr, lucy bedroque" is on both pages.
+        var byArtist = [String:[Song]](), names = [String:String]()
+        for t in songs {
+            for name in Song.all(t.artist) {
+                let key = Song.key(name)
+                guard !key.isEmpty, name != "Unknown artist" else { continue }
+                byArtist[key,default:[]].append(t)
+                if names[key] == nil { names[key] = name }
+            }
+        }
+        for (key, tracks) in byArtist {
+            var card = CollectionCard(id:"artist:"+key, name:names[key] ?? key, subtitle:CollectionCard.count(tracks.count), tracks:tracks)
+            if let pic = art[key], let lead = tracks.first {
+                card.face = lead.pictured(pic)
+            } else {
+                card.face = tracks.first { $0.cover != nil }
+            }
+            artists.append(card)
         }
         artists.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }

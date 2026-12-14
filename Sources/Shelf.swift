@@ -19,7 +19,8 @@ struct Shelf: View {
     @State private var flashID = UUID()
     @Environment(\.scenePhase) private var phase
     private var ambient:some View {
-        BrewSky(song:detail?.tracks.first ?? p.current,playing:p.playing,celebration:p.celebration,aura:p.aura)
+        BrewSky(song:detail?.tracks.first ?? p.current,playing:p.playing,celebration:p.celebration,aura:p.aura,
+                level:{ [p] in p.bass(at:p.lyricTime) })
             .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
     }
     @ViewBuilder private var entrance:some View {
@@ -58,11 +59,15 @@ struct Shelf: View {
             }.id(detail?.id ?? tab.rawValue)
                 .transition(reduce ? .opacity : .opacity.combined(with:.offset(y:8)))
                 .scrollDismissesKeyboard(.immediately)
-                .refreshable { await Task { await p.refresh() }.value }
+                .refreshable {
+                    await Task { await p.refresh() }.value
+                    await MainActor.run { Haptics.success() }
+                }
             if let t = p.current { mini(t).transition(.move(edge:.bottom).combined(with:.opacity)) }
             bar
         }.animation(.snappy(duration:0.25),value:p.current != nil).buttonStyle(BrewPress()).background { ambient }
         .overlay(alignment:.top) { Garland().offset(y:-8) }
+        .overlay { DropBurst(trigger:p.dropCount,tint:p.aura?.color ?? .rose) }
         .overlay(alignment:.bottom) {
             if let notice = p.notice {
                 Text(notice).font(.brew(14,"Bold")).foregroundStyle(Color.ink)
@@ -133,6 +138,21 @@ struct Shelf: View {
     private func handleRoute() {
         guard let key = p.route else { return }
         p.route = nil
+        if key.hasPrefix("play:") {
+            let id = String(key.dropFirst(5))
+            let list = recent.contains { $0.id == id } ? recent : p.songs
+            if let i = list.firstIndex(where:{ $0.id == id }) { p.begin(list,at:i,from:"Recently played") }
+            return
+        }
+        // From the player: tap the title for the album, the artist for the artist page.
+        if key.hasPrefix("card:") {
+            let id = String(key.dropFirst(5))
+            if let card = p.catalog.albums.first(where:{ $0.id == id }) ?? p.catalog.artists.first(where:{ $0.id == id }) {
+                expanded = false
+                detail = card
+            }
+            return
+        }
         if key == "lyrics" && p.current != nil {
             p.showLyrics = true; expanded = true
             return
@@ -237,6 +257,7 @@ struct Shelf: View {
     }
 
     @ViewBuilder private var home: some View {
+        OfflineBanner()
         if let year = wrappedYear {
             WrappedBanner(year: year, hide: { withAnimation { hiddenYear = year } })
         }
@@ -262,7 +283,7 @@ struct Shelf: View {
 
     private func quickLabel(_ card: CollectionCard) -> some View {
         HStack(spacing: 10) {
-            Cover(song: card.tracks.first, radius: 0, liked: card.id == "liked")
+            Cover(song: card.faceSong, radius: 0, liked: card.id == "liked")
                 .frame(width: 56, height: 56)
             Text(card.name).font(.brew(13.5, "Bold")).lineLimit(2)
                 .multilineTextAlignment(.leading).padding(.trailing, 6)
@@ -330,6 +351,7 @@ struct Shelf: View {
                     HStack {
                         Button { p.begin(card.tracks,at:0,from:card.name) } label: { Glyph("play").foregroundStyle(Color.ink).frame(width:44,height:44).background(Color.rose,in:Circle()) }.accessibilityLabel("Play")
                         Button { p.begin(card.tracks,at:0,from:card.name,shuffle:true) } label: { Glyph("shuffle").frame(width:44,height:44) }.accessibilityLabel("Shuffle")
+                        DownloadButton(tracks:card.tracks)
                     }.disabled(card.tracks.isEmpty)
                 }
             }

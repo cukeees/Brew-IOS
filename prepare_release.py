@@ -18,16 +18,30 @@ def load_profile(root, stem, bundle):
         raise ValueError(f"{bundle} needs an App Store Connect distribution profile")
     if p["ExpirationDate"] <= datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None):
         raise ValueError(f"Expired profile for {bundle}")
-    return team,uuid,{hashlib.sha1(c).hexdigest().upper() for c in p["DeveloperCertificates"]}
+    return team,uuid,{hashlib.sha1(c).hexdigest().upper() for c in p["DeveloperCertificates"]},rights
+
+GROUP = "group.com.cukees.brew"
+
+def groups(project, rights, path, name):
+    """Keep the shared App Group (widgets with your music) only if the profile has it; otherwise build without it."""
+    if GROUP in rights.get("com.apple.security.application-groups", []):
+        return project
+    block = "    entitlements:\n      path: " + path + "\n      properties:\n        com.apple.security.application-groups: [" + GROUP + "]\n"
+    if project.count(block) != 1:
+        raise ValueError("Missing App Group block for " + name)
+    print(f"::warning::The {name} profile has no App Group {GROUP}. Building without it: the music widgets will show 'Open Brew'. See BREW-IOS-0.7.0.md, part 4.")
+    return project.replace(block, "")
 
 def prepare(root,with_widgets):
     project = pathlib.Path("project.yml").read_text()
     bundle = "com.cukees.brew"
-    team,uuid,prints = load_profile(root,"profile",bundle)
+    team,uuid,prints,rights = load_profile(root,"profile",bundle)
+    project = groups(project,rights,"Generated/Brew.entitlements","Brew")
     ids = {bundle:uuid}
     if with_widgets:
         widget = bundle + ".widgets"
-        widget_team, uid, available = load_profile(root,"widget",widget)
+        widget_team, uid, available, widget_rights = load_profile(root,"widget",widget)
+        project = groups(project,widget_rights,"Generated/Widgets.entitlements","Brew Widgets")
         if widget_team != team:
             raise ValueError("Both profiles must belong to the same team")
         prints &= available
