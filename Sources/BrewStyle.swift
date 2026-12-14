@@ -52,7 +52,7 @@ struct WrappedBanner:View {
         HStack(spacing:0) {
             Link(destination:URL(string:"https://cukees.com/wrapped?year")!) {
                 HStack(spacing:12) {
-                    Image("brew-cup").resizable().scaledToFit().frame(width:46,height:46)
+                    BrewArt.image("cup").resizable().scaledToFit().frame(width:46,height:46)
                         .shadow(color:.black.opacity(0.2),radius:4,y:6)
                         .offset(y:!reduce && floating ? -3 : 2)
                         .animation(reduce ? nil : .easeInOut(duration:1.2).repeatForever(),value:floating)
@@ -129,10 +129,10 @@ struct ListeningSettings:View {
     var body:some View {
         VStack(alignment:.leading,spacing:16) {
             HStack(spacing:14) {
-                Image("brew-cup").resizable().scaledToFit().frame(width:55,height:55)
+                BrewArt.image("cup").resizable().scaledToFit().frame(width:55,height:55)
                 VStack(alignment:.leading,spacing:4) {
                     Text(p.name).font(.brew(22,"ExtraBold"))
-                    Text(CollectionCard.count(p.songs.count)+" · \(p.mixes.count) playlists").font(.brew(14)).foregroundStyle(Color.latte)
+                    Text(CollectionCard.count(p.songs.count)+" · \(p.mixes.count) \(p.mixes.count == 1 ? "playlist" : "playlists")").font(.brew(14)).foregroundStyle(Color.latte)
                 }
                 Spacer()
                 Button { Task { await p.refresh() } } label: {
@@ -153,7 +153,9 @@ struct ListeningSettings:View {
                     Text("Large").tag(38)
                 }.pickerStyle(.segmented)
                 Toggle("Pink highlighting",isOn:$pink)
-                Text("Pour another cup").font(.brew(CGFloat(size),"ExtraBold")).foregroundStyle(pink ? Color.pale : .cream)
+                LyricInk(Lyrics.Line(start:nil,text:"Watch the sky turn pink"),index:2)
+                    .text(active:true,past:false,plain:false,time:0,pink:pink,reduced:true)
+                    .font(.brew(CGFloat(size),"ExtraBold"))
             }.padding().background(Color.mocha,in:RoundedRectangle(cornerRadius:16))
             Link("Brew on the web ↗",destination:URL(string:"https://cukees.com/app")!).foregroundStyle(Color.pale)
             Button("Sign out") { confirm = true }.foregroundStyle(Color.latte)

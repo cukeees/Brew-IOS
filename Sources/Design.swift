@@ -1,3 +1,4 @@
+import UIKit
 import SwiftUI
 
 extension Color {
@@ -23,7 +24,7 @@ struct Glyph: View {
     let size:CGFloat
     init(_ name:String,_ size:CGFloat = 22) { self.name = name; self.size = size }
     var body: some View {
-        Image("brew-"+name).renderingMode(.template).resizable().frame(width:size,height:size)
+        BrewArt.image(name).renderingMode(.template).resizable().frame(width:size,height:size)
     }
 }
 
@@ -117,5 +118,24 @@ struct ProgressLine: View {
                 Capsule().fill(Color.cream).frame(width:g.size.width * min(1,progress.time/max(1,duration)))
             }
         }.frame(height:2)
+    }
+}
+
+enum BrewArt {
+    private static let symbols = [
+        "home":"house.fill", "search":"magnifyingglass", "library":"books.vertical.fill",
+        "upload":"square.and.arrow.up", "settings":"gearshape", "heart":"heart",
+        "heartFill":"heart.fill", "more":"ellipsis", "lyrics":"quote.bubble",
+        "prev":"backward.end.fill", "next":"forward.end.fill", "play":"play.fill",
+        "pause":"pause.fill", "queue":"list.bullet", "repeat":"repeat", "repeat1":"repeat.1",
+        "chevDown":"chevron.down", "chevLeft":"chevron.left", "shuffle":"shuffle",
+        "plus":"plus", "music":"music.note", "cup":"cup.and.saucer.fill", "vinyl":"opticaldisc"
+    ]
+    static func original(_ key:String) -> UIImage? {
+        UIImage(named:"BrewArt-"+key) ?? UIImage(named:"brew-"+key+".png")
+    }
+    static func image(_ key:String) -> Image {
+        if let asset = original(key) { return Image(uiImage:asset) }
+        return Image(systemName:symbols[key] ?? "music.note")
     }
 }

@@ -1,6 +1,10 @@
-# Brew Native 0.3 · Windows to iPhone
+# Brew Native 0.3.1 · Windows to iPhone
 
 This is a complete source update for the existing Brew-IOS repository. It includes all the 0.2 and 0.2.1 work. The app still uses com.cukees.brew and the existing cukees.com library. TestFlight uses marketing version 1.0 with a fresh build number for each run.
+
+## Preview checks for 0.3.1
+
+Open Lyrics.png and check that individual words show pink and latte accents, that the active line has room above it and that Timing sits above the scrubber. Check Player.png and Home.png for visible transport and tab icons. The eight preview lines use synthetic timestamps. On your phone, try a song with word timestamps, a line-timed song and plain lyrics. Only word-timed tracks get progressive word highlighting. Reduce Motion uses instant word changes.
 
 ## Update
 

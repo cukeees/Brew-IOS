@@ -264,7 +264,7 @@ struct Shelf: View {
     }
     var upload:some View {
         VStack(spacing:16) {
-            Image("brew-cup").resizable().scaledToFit().frame(width:106)
+            BrewArt.image("cup").resizable().scaledToFit().frame(width:106)
             Text("Upload music").font(.brew(22,"ExtraBold"))
             Text("Add songs, lyrics and videos in Brew on the web, then pull down to refresh your library here.").foregroundStyle(Color.latte).multilineTextAlignment(.center)
             Link("Open Brew uploads",destination:URL(string:"https://cukees.com/app#/upload")!)

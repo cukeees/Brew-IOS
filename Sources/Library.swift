@@ -50,18 +50,22 @@ struct Library: Decodable {
     let state: [Status]
 }
 struct Lyrics: Decodable {
-    struct Word: Decodable { let text: String; let start: Double?; let space: Bool? }
+    struct Word: Decodable { let text: String; let start: Double?; let space: Bool?; var end: Double? = nil }
     struct Line: Decodable {
         let start: Double?
         let text: String
         var words: [Word]? = nil
-        enum CodingKeys: String, CodingKey { case start,text,words }
+        var backgroundVocal = false
+        var section: String? = nil
+        enum CodingKeys: String, CodingKey { case start,text,words,bg,section }
         init(start: Double?,text:String) { self.start = start; self.text = text }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy:CodingKeys.self)
             start = try? c.decode(Double.self,forKey:.start)
             text = (try? c.decode(String.self,forKey:.text)) ?? ""
             words = try? c.decode([Word].self,forKey:.words)
+            backgroundVocal = (try? c.decode(Bool.self,forKey:.bg)) ?? false
+            section = try? c.decode(String.self,forKey:.section)
         }
     }
     struct Model: Decodable { let synced: Bool?; let lines: [Line] }

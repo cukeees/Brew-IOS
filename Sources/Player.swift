@@ -38,7 +38,7 @@ import MediaPlayer
             artTask?.cancel()
             artwork = nil
             guard let song = current else { return }
-            if let cup = UIImage(named:"brew-cup") { artwork = LockArt.media(cup) }
+            if let cup = BrewArt.original("cup") { artwork = LockArt.media(cup) }
             guard let key = song.cover else { return }
             artTask = Task { [weak self] in
                 guard let image = await LockArt.load(key), !Task.isCancelled,

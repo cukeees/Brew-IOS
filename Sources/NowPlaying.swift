@@ -23,7 +23,7 @@ struct NowPlaying: View {
                         }.frame(maxWidth:.infinity)
                         SongMenu(song:t)
                     }.padding(.horizontal,-10)
-                    if mode != 0 { HStack { TrackLabel(song:t); Heart(song:t) } }
+                    if mode == 1 { HStack { TrackLabel(song:t); Heart(song:t) } }
                     ZStack {
                         switch mode {
                         case 1: LyricView(song:t,progress:p.progress).id(t.id).transition(.opacity)
@@ -145,27 +145,97 @@ struct LyricView: View {
         offsetAdjust = max(-10,min(10,((offsetAdjust + delta)*10).rounded()/10))
         UserDefaults.standard.set(offsetAdjust,forKey:"lyric-offset-"+song.id)
     }
-    func renderLine(_ index:Int,_ active:Int?,_ offset:Double) -> Text {
-        let line = lines[index]
-        let highlight:Color = pink ? .pale : .cream
-        guard active == index else {
-            return Text(line.text).foregroundColor(synced ? .white.opacity(index < (active ?? -1) ? 0.55 : 0.32) : .cream)
-        }
-        guard let words = line.words, !words.isEmpty else { return Text(line.text).foregroundColor(highlight) }
-        var text = Text("")
-        for (i,w) in words.enumerated() {
-            let space = w.space == true && i < words.count-1 && !w.text.hasSuffix(" ")
-            let elapsed = progress.time - offset - (w.start ?? line.start ?? 0)
-            let lit = elapsed >= 0
-            let accent = pink ? Color.pale : .cream
-            let tone = lit ? (!reduceLyrics && elapsed < 0.26 ? Color.rose : accent) : Color.white.opacity(0.35)
-            text = text + Text(w.text + (space ? " " : "")).foregroundColor(tone)
-        }
-        return text
+    @State private var ink = [LyricInk]()
+    private let focus = UnitPoint(x:0.5,y:0.34)
+
+    private func load(_ incoming:[Lyrics.Line], timed:Bool) {
+        ink = incoming.enumerated().map { LyricInk($0.element,index:$0.offset) }
+        lines = incoming
+        synced = timed && incoming.contains { $0.start != nil }
     }
-    var body: some View {
-        let offset = (song.m.lyricsOffset ?? 0) + offsetAdjust
-        let active = synced ? lines.lastIndex { ($0.start ?? .infinity) + offset <= progress.time } : nil
+
+    private func row(_ i:Int, active:Int?, offset:Double) -> some View {
+        let current = active == i
+        let past = i < (active ?? -1)
+        let size = CGFloat(lyricSize) * (lines[i].backgroundVocal ? 0.72 : 1.0)
+        let item = ink[i]
+        let clock = progress.time - offset
+        return Button {
+            if synced, let t = lines[i].start {
+                following = true
+                p.seek(max(0,t+offset))
+            }
+        } label: {
+            VStack(alignment:.leading,spacing:4) {
+                if item.hasLead {
+                    item.text(active:current,past:past,plain:!synced,time:clock,pink:pink,reduced:reduceLyrics)
+                        .font(.brew(size,"ExtraBold")).tracking(-0.015 * size)
+                }
+                if item.hasAside {
+                    item.text(aside:true,active:current,past:past,plain:!synced,time:clock,pink:pink,reduced:reduceLyrics)
+                        .font(.brew(size * 0.62,"Bold")).opacity(0.9)
+                }
+            }
+            .multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
+            .frame(maxWidth:.infinity,minHeight:32,alignment:.leading)
+            .padding(.vertical,size * 0.36).contentShape(Rectangle())
+            .shadow(color:Color.rose.opacity(current ? 0.22 : 0),radius:10)
+            .scaleEffect(current || !synced || reduceLyrics ? 1 : 0.97,anchor:.leading)
+            .animation(reduceLyrics ? nil : .easeOut(duration:0.3),value:current)
+        }.buttonStyle(.plain).accessibilityLabel(lines[i].text)
+        .contextMenu {
+            ShareLink(item:lines[i].text+"\n— "+song.title+" · "+song.artist) {
+                Label("Share this line",systemImage:"square.and.arrow.up")
+            }
+        }
+    }
+
+    private var fade: LinearGradient {
+        LinearGradient(stops:[
+            .init(color:.clear,location:0), .init(color:.white,location:0.12),
+            .init(color:.white,location:0.82), .init(color:.clear,location:1)
+        ],startPoint:.top,endPoint:.bottom)
+    }
+
+    private func lyrics(active:Int?,offset:Double) -> some View {
+        GeometryReader { bounds in
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment:.leading,spacing:0) {
+                        ForEach(ink.indices,id: \.self) { i in
+                            if let section = lines[i].section, !section.isEmpty {
+                                Text(verbatim:section).font(.brew(12,"ExtraBold"))
+                                    .tracking(1).foregroundStyle(Color.latte).padding(.top,10)
+                            }
+                            row(i,active:active,offset:offset).id(i)
+                        }
+                    }
+                    .padding(.top,bounds.size.height * (synced ? 0.34 : 0.12))
+                    .padding(.bottom,bounds.size.height * (synced ? 0.66 : 0.18))
+                }
+                .scrollIndicators(.hidden)
+                .mask(fade)
+                .simultaneousGesture(DragGesture(minimumDistance:12).onChanged { _ in
+                    if synced { following = false }
+                })
+                .onChange(of:following ? active : nil,initial:true) { _,target in
+                    guard let target else { return }
+                    withAnimation(reduceLyrics ? nil : .easeOut(duration:0.36)) {
+                        proxy.scrollTo(target,anchor:focus)
+                    }
+                }
+                .overlay(alignment:.bottom) {
+                    if !following, active != nil {
+                        Button("Back to the song") { following = true }
+                            .font(.brew(14,"Bold")).padding(.horizontal,18).padding(.vertical,11)
+                            .foregroundStyle(Color.ink).background(Color.rose,in:Capsule()).shadow(radius:8)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func timing(_ active:Int?) -> some View {
         if synced && !lines.isEmpty {
             HStack(spacing:10) {
                 Button { tuning.toggle() } label: {
@@ -182,58 +252,42 @@ struct LyricView: View {
                 }
             }
         }
-        ScrollViewReader { proxy in
-            ScrollView {
-                if lines.isEmpty { Text(status).padding(.top, 60).foregroundStyle(.secondary) }
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    ForEach(lines.indices, id: \.self) { i in
-                        Button {
-                            if synced, let t = lines[i].start { following = true; p.seek(max(0, t + offset)) }
-                        } label: {
-                            renderLine(i,active,offset).font(.brew(CGFloat(lyricSize),"ExtraBold")).multilineTextAlignment(.leading)
+    }
 
-                        }.buttonStyle(.plain).id(i)
-                            .contextMenu {
-                                ShareLink(item:lines[i].text+"\n— "+song.title+" · "+song.artist) {
-                                    Label("Share this line",systemImage:"square.and.arrow.up")
-                                }
-                            }
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }.simultaneousGesture(DragGesture(minimumDistance:12).onChanged { _ in
-                if synced { following = false }
-            }).onChange(of: active,initial:true) {
-                guard following else { return }
-                if let active { withAnimation(reduceLyrics ? nil : .easeOut(duration:0.25)) { proxy.scrollTo(active, anchor: .center) } }
-            }
-            .overlay(alignment:.bottom) {
-                if !following, let active {
-                    Button("Back to the song") {
-                        following = true
-                        withAnimation { proxy.scrollTo(active,anchor:.center) }
-                    }.font(.brew(14,"Bold")).padding(.horizontal,18).padding(.vertical,11)
-                        .foregroundStyle(Color.ink).background(Color.rose,in:Capsule()).shadow(radius:8)
-                }
+    var body: some View {
+        let offset = (song.m.lyricsOffset ?? 0) + offsetAdjust
+        let active = synced ? lines.lastIndex { ($0.start ?? .infinity) + offset <= progress.time } : nil
+        VStack(spacing:0) {
+            if lines.isEmpty {
+                Text(status).foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
+            } else {
+                lyrics(active:active,offset:offset)
+                timing(active)
             }
         }.task {
             offsetAdjust = UserDefaults.standard.double(forKey:"lyric-offset-"+song.id)
             do {
                 if p.preview {
-                    lines = ["Pour another cup", "Watch the sky turn pink", "Let the morning in"].enumerated().map { i, phrase in
-                        let base = Double(i * 4)
+                    let sample = ["Pour another cup", "Leave the light on", "Watch the sky turn pink (so pink)",
+                                  "Let the morning in", "Sugar on the windowsill", "Steam against the glass",
+                                  "We can stay a little longer", "Till the last train passes"]
+                    let demo: [Lyrics.Line] = sample.enumerated().map { i, phrase in
+                        let base = Double(i) * 1.5
                         var line = Lyrics.Line(start:base,text:phrase)
-                        line.words = phrase.components(separatedBy:" ").enumerated().map { j, word in
-                            Lyrics.Word(text:word,start:base + Double(j)*0.65,space:true)
+                        let words = phrase.components(separatedBy:" ")
+                        let step = 1.5 / Double(words.count)
+                        line.words = words.enumerated().map { j, word in
+                            let start = base + Double(j) * step
+                            return Lyrics.Word(text:word,start:start,space:true,end:start + step)
                         }
                         return line
                     }
-                    synced = true
+                    load(demo,timed:true)
                     return
                 }
                 let data = try await API.call("/api/lyrics/" + song.id)
                 let model = try JSONDecoder().decode(Lyrics?.self, from: data)?.model
-                lines = model?.lines ?? []
-                synced = model?.synced == true
+                load(model?.lines ?? [],timed:model?.synced == true)
                 status = "No saved lyrics"
             } catch { status = error.localizedDescription }
         }

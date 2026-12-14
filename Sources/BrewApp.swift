@@ -25,7 +25,7 @@ struct Root: View {
                 Shelf()
             } else {
                 VStack(spacing: 20) {
-                    Image("brew-cup").resizable().scaledToFit().frame(width: 116)
+                    BrewArt.image("cup").resizable().scaledToFit().frame(width: 116)
                     Text("brew").font(.custom("BagelFatOne-Regular",size:52)).foregroundStyle(Color.rose)
                     SecureField("Brew password", text: $password)
                         .textContentType(.password).padding().background(Color.mocha, in: Capsule())

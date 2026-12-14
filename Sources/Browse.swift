@@ -137,7 +137,7 @@ struct SearchPage:View {
                 Text("What's on repeat?").font(.brew(22,"ExtraBold")).tracking(-0.9).minimumScaleFactor(0.8)
                 Text("Find a song, artist, album or even a line of lyrics.").font(.brew(13,"Regular")).foregroundStyle(Color(brew:0xf0c9bc))
             }.frame(maxWidth:.infinity,alignment:.leading)
-            Image("brew-vinyl").resizable().scaledToFit().frame(maxWidth:112).rotationEffect(.degrees(-6))
+            BrewArt.image("vinyl").resizable().scaledToFit().frame(maxWidth:112).rotationEffect(.degrees(-6))
         }.padding(16).frame(minHeight:140)
         .background(LinearGradient(colors:[Color(brew:0x351d1a),Color(brew:0x5a2934),Color(brew:0xa24d54)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:17))
         .overlay(RoundedRectangle(cornerRadius:17).stroke(Color.pale.opacity(0.22))).padding(.vertical,18)
