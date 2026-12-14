@@ -1,10 +1,10 @@
-# Brew Native 0.4.0 · Windows to iPhone
+# Brew Native 0.4.2 · Windows to iPhone
 
 This is a complete source update for the existing Brew-IOS repository. It includes all the 0.2 and 0.2.1 work. The app still uses com.cukees.brew and the existing cukees.com library. TestFlight uses marketing version 1.0 with a fresh build number for each run.
 
-## Preview checks for 0.4.0
+## Preview checks for 0.4.2
 
-You can go directly from 0.1 to 0.4.0. The preview runs on GitHub before you upload anything to Apple. Watch Motion.mp4 for the intro, vinyl, selection, particles and spectrum. Simulator screen recordings may be silent. Video.png uses a synthetic 12-second H.264 clock. The MP4 and WAV fixtures are copied into the simulator project by preview.py only. The app package contains five short generated interface sounds.
+You can go directly from 0.1 to 0.4.2. The preview runs on GitHub before you upload anything to Apple. Watch Motion.mp4 for the intro, vinyl, selection, particles and spectrum. Simulator screen recordings may be silent. Video.png uses a synthetic 12-second H.264 clock. The MP4 and WAV fixtures are copied into the simulator project by preview.py only. The app package contains five short generated interface sounds.
 
 Settings → Sounds & motion controls the effects. Type and delete in Search, change tabs, open an album and like a song with playback paused to hear them. The song intro can be skipped by disabling Opening animations. The bear appears in Home and Library. Pull down on the player header to close it.
 

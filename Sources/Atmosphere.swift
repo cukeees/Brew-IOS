@@ -71,14 +71,25 @@ struct BrewSky:View {
         let pulse = CGFloat(lastFrame.timeIntervalSince(shock))
         let seasonal = seasons && [1,2,3,4,5,9,10,11,12].contains(month)
         let symbol = month == 2 ? "heart.fill" : (month == 1 || month == 12 ? "snowflake" : "leaf.fill")
+        // Stagger six lanes. Neighbours in a lane keep their spacing on every screen size.
+        let span = max(1, size.height - 155)
+        let laneWidth = size.width / 6
         for i in 0..<36 {
             var c = ctx
             let k = CGFloat(i)
-            let x = CGFloat((i*67+13)%101)/101 * size.width + sin(elapsed*0.45+k)*13
-            let y = (k*157 + drift*(0.7+CGFloat(i%6)*0.18)).truncatingRemainder(dividingBy:size.height+60)-30
-            c.translateBy(x:x,y:y)
+            let row = i / 6
+            let lane = (i + row * 5) % 6
+            let speed = CGFloat(0.74) + CGFloat((lane * 5 + 2) % 6) * 0.13
+            let sway = sin(elapsed * 0.42 + k * 2.4) * 0.17
+            let jitter = CGFloat((i * 17) % 29) / 100 - 0.14
+            let x = laneWidth * (CGFloat(lane) + 0.5 + jitter + sway)
+            let stagger = CGFloat((lane * 13 + row * 7) % 23) / 40
+            let origin = span * (CGFloat(row) + stagger) / 6
+            let travel = (origin + drift * speed).truncatingRemainder(dividingBy:span)
+            let fade = min(1, min(travel, span - travel) / 36)
+            c.translateBy(x:x,y:travel + 68)
             c.rotate(by:.radians(Double(k+elapsed*0.18)))
-            c.opacity = i%4 == 0 ? 0.21 : 0.15
+            c.opacity = Double(fade) * (i%4 == 0 ? 0.21 : 0.15)
             if i%5 == 0 {
                 let scale = 0.65+average*0.42
                 c.scaleBy(x:scale,y:scale)
@@ -98,10 +109,14 @@ struct BrewSky:View {
         if age>=0 && age<2 {
             for i in 0..<14 {
                 var c = ctx
-                let y = (age*age*0.56 - CGFloat(i%4)*0.09)*size.height
-                c.translateBy(x:size.width*CGFloat((i*7)%15)/15,y:y)
+                let delay = CGFloat((i * 9) % 14) * 0.036
+                let t = age - delay
+                guard t > 0 else { continue }
+                let y = 68 + t*t*0.63*size.height
+                guard y < size.height - 87 else { continue }
+                c.translateBy(x:size.width*CGFloat(1 + (i*5)%14)/15,y:y)
                 c.rotate(by:.radians(Double(age)*4+Double(i)))
-                c.opacity = 0.6
+                c.opacity = 0.6 * Double(min(1, min(y - 68, size.height - 87 - y) / 35))
                 cookie(&c)
             }
         }

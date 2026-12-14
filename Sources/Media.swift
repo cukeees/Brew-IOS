@@ -71,6 +71,7 @@ struct BrewMovie:View {
     @ObservedObject var clock:PlaybackProgress
     @EnvironmentObject var p:Player
     @Environment(\.scenePhase) private var phase
+    @State private var movieAspect: CGFloat = 16.0 / 9.0
     @State private var film = AVPlayer()
     @State private var triedOriginal = false
     @State private var failed = false
@@ -79,8 +80,11 @@ struct BrewMovie:View {
     @State private var opened = Date()
     var body:some View {
         ZStack {
-            Color.black
-            VideoLayer(player:film).opacity(visible ? 1 : 0)
+            Color.clear
+            VideoLayer(player:film)
+                .aspectRatio(movieAspect, contentMode:.fit)
+                .clipShape(RoundedRectangle(cornerRadius:14))
+                .opacity(visible ? 1 : 0)
             if !visible {
                 if failed { Text("Video unavailable · audio continues").font(.brew(14)) }
                 else if clock.time < offset { Text("Video starts in \(Int(ceil(offset-clock.time)))s") }
@@ -123,6 +127,11 @@ struct BrewMovie:View {
             return
         }
         guard item.status == .readyToPlay else { return }
+        let size = item.presentationSize
+        if size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite {
+            let ratio = size.width / size.height
+            if movieAspect != ratio { movieAspect = ratio }
+        }
         let target = clock.time-offset
         if target < 0 || (item.duration.seconds.isFinite && target >= item.duration.seconds) {
             visible = false
