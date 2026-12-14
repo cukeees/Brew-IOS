@@ -1,0 +1,120 @@
+name: Brew TestFlight
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: brew-testflight
+  cancel-in-progress: false
+jobs:
+  upload:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Brew
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+          mkdir -p "$RUNNER_TEMP/brew"
+      - name: Verify Apple profile and signing identity
+        env:
+          CERT: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          PASSWORD: ${{ secrets.P12_PASSWORD }}
+          PROFILE: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP/brew"
+          : "${CERT:?Missing BUILD_CERTIFICATE_BASE64}" "${PASSWORD:?Missing P12_PASSWORD}" "${PROFILE:?Missing BUILD_PROVISION_PROFILE_BASE64}"
+          printf '%s' "$PROFILE" | tr -d '[:space:]' | base64 -D > profile.mobileprovision
+          printf '%s' "$CERT" | tr -d '[:space:]' | base64 -D > identity.p12
+          security cms -D -i profile.mobileprovision > profile.plist
+          python3 - <<'PY'
+          import datetime, hashlib, plistlib, pathlib, re
+          p = plistlib.loads(pathlib.Path('profile.plist').read_bytes())
+          team, uuid = p['TeamIdentifier'][0], p['UUID']
+          bundle = 'com.cukees.brew'
+          if not re.fullmatch('[A-Z0-9]{10}', team) or not re.fullmatch('[A-Fa-f0-9-]{36}', uuid):
+              raise SystemExit('Invalid profile identifiers')
+          e = p['Entitlements']
+          if e['application-identifier'].split('.',1)[-1] != bundle:
+              raise SystemExit('Select the App Store Connect profile for com.cukees.brew')
+          if e.get('get-task-allow') or p.get('ProvisionsAllDevices') or 'ProvisionedDevices' in p or not e.get('beta-reports-active'):
+              raise SystemExit('An App Store Connect distribution profile is required')
+          if p['ExpirationDate'] <= datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None):
+              raise SystemExit('Profile expired')
+          pathlib.Path('team').write_text(team)
+          pathlib.Path('uuid').write_text(uuid)
+          pathlib.Path('fingerprints').write_text(''.join(hashlib.sha1(c).hexdigest().upper()+'\n' for c in p['DeveloperCertificates']))
+          options = dict(method='app-store-connect',destination='export',teamID=team,
+              signingStyle='manual',signingCertificate='Apple Distribution',
+              provisioningProfiles={bundle:uuid},manageAppVersionAndBuildNumber=False,
+              testFlightInternalTestingOnly=True)
+          pathlib.Path('ExportOptions.plist').write_bytes(plistlib.dumps(options))
+          PY
+          kc="$PWD/brew.keychain-db"
+          pass=$(openssl rand -hex 32)
+          security create-keychain -p "$pass" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$pass" "$kc"
+          security import identity.p12 -k "$kc" -P "$PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          rm identity.p12
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" "$HOME/Library/Keychains/login.keychain-db"
+          security find-identity -v -p codesigning "$kc" > identities
+          if ! grep -F -f fingerprints identities >/dev/null; then
+            echo "::error::No valid signing identity matches the profile. Check the distribution certificate selected in Apple Developer."
+            exit 1
+          fi
+          profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$profiles"
+          cp profile.mobileprovision "$profiles/$(cat uuid).mobileprovision"
+      - name: Archive Brew for iPhone
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/brew"
+          xcodebuild -quiet -project Brew.xcodeproj -scheme Brew -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$d/Brew.xcarchive" \
+            CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$(cat "$d/team")" \
+            CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER="$(cat "$d/uuid")" \
+            MARKETING_VERSION=1.0 CURRENT_PROJECT_VERSION="$(date -u +%s)" archive
+      - name: Export internal TestFlight build
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/brew"
+          xcodebuild -exportArchive -archivePath Brew.xcarchive -exportPath export -exportOptionsPlist ExportOptions.plist
+          test -s export/Brew.ipa
+      - name: Upload to App Store Connect
+        env:
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+          KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP/brew"
+          : "${KEY_ID:?Missing ASC_KEY_ID}" "${ISSUER:?Missing ASC_ISSUER_ID}" "${KEY:?Missing ASC_PRIVATE_KEY}"
+          [[ "$KEY_ID" =~ ^[A-Za-z0-9]+$ ]] || { echo 'Check ASC_KEY_ID'; exit 1; }
+          mkdir -p private_keys
+          export API_PRIVATE_KEYS_DIR="$PWD/private_keys"
+          printf '%s\n' "$KEY" | tr -d '\r' > "private_keys/AuthKey_$KEY_ID.p8"
+          openssl pkey -in "private_keys/AuthKey_$KEY_ID.p8" -noout
+          xcrun altool --upload-app -f export/Brew.ipa -t ios --apiKey "$KEY_ID" --apiIssuer "$ISSUER"
+      - name: Clean up temporary signing files
+        if: always()
+        run: |
+          d="$RUNNER_TEMP/brew"
+          security delete-keychain "$d/brew.keychain-db" 2>/dev/null || true
+          if [[ -s "$d/uuid" ]]; then
+            rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$(cat "$d/uuid").mobileprovision"
+          fi
+          rm -rf "$d"
