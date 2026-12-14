@@ -1,33 +1,44 @@
-# Brew for iPhone · 0.1.0 prototype
+# Brew Native 0.3 · Windows to iPhone
 
-This is SwiftUI source for iOS 17+. The first build and device tests are pending. The app uses the existing cukees.com endpoints. No changes to the website, music or lyrics are needed. Liking a real track updates the account. Playback requires a connection. Offline downloads, play history reporting, video and word highlighting are outside this build.
+This is a complete source update for the existing Brew-IOS repository. It includes all the 0.2 and 0.2.1 work. The app still uses com.cukees.brew and the existing cukees.com library. TestFlight uses marketing version 1.0 with a fresh build number for each run.
 
-## Run the preview from Windows
+## Update
 
-1. Extract the ZIP. In GitHub Desktop choose File → Create a new repository. Name it Brew-iOS and choose an empty parent folder.
-2. Choose Repository → Show in Explorer. Copy the extracted contents into the repository. Check that project.yml, Sources and .github sit directly in the repository root. Enable View → Show → Hidden items if needed.
-3. In GitHub Desktop enter “First Brew iPhone preview” in Summary and click Commit to main. Click Publish repository, keep it private and publish. Only the iPhone source belongs here. Leave passwords, signing files and your music out.
-4. On GitHub open Actions → Brew iPhone preview → Run workflow. Check the account’s available Actions minutes before running the macOS job.
-5. Open the finished run. A successful run provides Brew-preview under Artifacts. Download and open Library.png. If the build fails, open the failed step and copy the first compiler error.
+1. In GitHub Desktop select Brew-IOS, branch main, then Repository → Show in Explorer. Keep your existing repository.
+2. Extract the ZIP elsewhere. Copy its contents directly into that repository. Merge folders and replace matching project files. Check that .github/workflows contains ios.yml and testflight.yml. The new Widgets folder belongs beside Sources. Never put BrewSigning, your .p8 key or other credentials in this folder.
+3. Commit the changes and Push origin. On GitHub open Actions → Brew iPhone preview → Run workflow. The preview tests simulator compilation, including the widget extension, with synthetic songs. Open the Brew-preview artifact and inspect the eleven app screenshots. A Mac is unnecessary on your end.
+4. For the fastest phone update choose Actions → Brew TestFlight → Run workflow → main → macos-15. Leave Include Brew widgets unchecked. This reuses your original six repository secrets and does not bundle the extension. For widgets in the first update, finish the next section before starting this job.
+5. After processing in App Store Connect → Brew Music Player → TestFlight, complete any compliance prompt based on the submitted app. The code uses Apple system HTTPS. If your tester group is manual, select the same group that installed your first build, choose Builds → + or Add Builds, select the latest build, enter a short test note and Add. For automatic distribution check the new build is listed.
+6. Open TestFlight on the iPhone, select Brew Music Player and tap Update. Keep the previous build installed until then. No new invitation is necessary if you are still in the same group.
 
-This manual job builds both configurations on a Mac and captures a simulator screen. It does not sign or install an iPhone app. No Apple account is used in this job.
+## Optional widgets
 
-## Interactive test on a Mac
+1. Go to https://developer.apple.com/account/resources/identifiers/list and create another explicit App ID named Brew Widgets with the exact bundle ID com.cukees.brew.widgets. Leave capabilities at their defaults. No separate App Store Connect app or App Group is used.
+2. Go to https://developer.apple.com/account/resources/profiles/list and create an App Store Connect distribution profile for that widget ID. Select the same Apple Distribution certificate as the main app. Call the profile Brew Widgets. Download it and save it as BrewWidgets.mobileprovision in your existing BrewSigning folder. Check the extension in Explorer.
+3. In Windows PowerShell run this block to copy just that profile for your own private repository.
 
-With Xcode and XcodeGen installed, run these from the extracted folder.
+~~~powershell
+& {
+    $ErrorActionPreference = "Stop"
+    $file = Join-Path $env:USERPROFILE "BrewSigning\BrewWidgets.mobileprovision"
+    $bytes = [System.IO.File]::ReadAllBytes($file)
+    [Convert]::ToBase64String($bytes) | Set-Clipboard
+}
+~~~
 
-```sh
-python3 preview.py
-xcodegen generate
-open Brew.xcodeproj
-```
+4. In the private repository go to Settings → Secrets and variables → Actions → New repository secret. Set the name to WIDGET_PROFILE_BASE64 and paste the clipboard into Secret. Leave all six existing secrets alone.
+5. Run Brew TestFlight with Include Brew widgets checked. After installing, open Brew once. Long press the Home Screen → Edit → Add Widget → Brew. For the Lock Screen, long press → Customize → Lock Screen → Add Widgets → Brew.
+6. Small and circular widgets start shuffle. The medium widget also opens likes, search and lyrics. The rectangular Lock Screen widget opens the lyrics of the current song. These are launch shortcuts. They do not display live lyric text. Album covers and transport controls use the system Now Playing panel, including on app-only builds.
 
-Choose an iPhone simulator. Under Product → Scheme → Edit Scheme → Run → Arguments add -previewLibrary as a launch argument in Debug. Run the app. The sample library uses six fictional tracks sharing one quiet 12-second melody. Likes and lyrics are local in this mode. Signing out leaves preview mode.
+## Verify on the phone
 
-- Search for Bear, clear the search and open Late nights. Check track order and change a like.
-- Play a song, tap the mini-player, switch to Lyrics and tap the last line. Playback should jump to 8 seconds. Check auto-advance, pause, previous and queue selection.
-- Remove the argument and relaunch for real sign-in. Check covers, streaming, saved lyrics, lock-screen controls, background playback and sign-out on a signed device. Select your own team in Signing & Capabilities for a device build. The bundle ID is com.cukees.brew.
+- Upload one song through web Brew. With the native app active and online, allow one 30-second check plus network time. Returning to the app also triggers a check. Pull down for a full refresh including likes and playlists. Desktop-only files never leave the PC automatically.
+- Play a song with a cover, lock the screen and skip twice. Check the image and elapsed time update. Try a track without a cover to see the Brew cup.
+- Tap the mini-player. Swipe artwork horizontally to skip, down to dismiss. The design uses visual fades and queues upcoming tracks. Audio is not mixed across songs.
+- In Lyrics, tap a timed line to seek, drag to suspend following, or long press to share a line. Timing changes the local offset by 0.1 seconds per tap. Tap the numeric offset to reset it. Settings controls lyric size, highlighting, background and title colors.
+- Try queue edits, repeat, speed, song search and lyric search. Saving a playlist, liking tracks and logging plays write to your normal Brew account. Music files and lyric originals are unchanged.
+- Upload and Wrapped open the website. Offline downloads, background library polling and live lyric widgets are not included.
 
-## Project files
+## Files
 
-Sources/BrewApp.swift contains startup, sign-in, library and mini-player. Sources/NowPlaying.swift contains the player sheet, queue and lyrics. Sources/Player.swift manages audio, remote controls and account state. Sources/Library.swift contains the network client and response models. Sources/Assets.xcassets contains the app icon. project.yml defines the Xcode project. preview.py generates sample audio. .github/workflows/ios.yml runs the simulator preview.
+Sources contains the native application, licensed fonts and Brew art. Widgets contains the separate WidgetKit target. project.yml defines the XcodeGen project. prepare_release.py prepares the target-specific signing configuration in the GitHub runner. preview.py creates a simulator-only audio fixture. The two manual workflows live under .github/workflows. No web server deployment is required.

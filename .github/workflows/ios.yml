@@ -10,7 +10,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Generate project
         run: |
-          brew install xcodegen
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           python3 preview.py
           xcodegen generate
       - name: Build release and debug for simulator
@@ -22,13 +22,32 @@ jobs:
         run: |
           device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for k,v in json.load(sys.stdin)["devices"].items() if "iOS" in k for d in v if d["name"].startswith("iPhone")))')
           xcrun simctl bootstatus "$device" -b
+          for font in Sources/Design/*.ttf; do
+            test -s "build/Build/Products/Debug-iphonesimulator/Brew.app/$(basename "$font")"
+          done
           xcrun simctl install "$device" build/Build/Products/Debug-iphonesimulator/Brew.app
-          xcrun simctl launch "$device" com.cukees.brew -previewLibrary
-          sleep 5
-          xcrun simctl io "$device" screenshot Library.png
-          xcrun simctl terminate "$device" com.cukees.brew
+          mkdir -p Screens
+          capture() {
+            local name="$1"
+            shift
+            xcrun simctl launch "$device" com.cukees.brew -previewLibrary "$@"
+            sleep 4
+            xcrun simctl io "$device" screenshot "Screens/$name.png"
+            xcrun simctl terminate "$device" com.cukees.brew
+          }
+          capture SignIn -signInPreview
+          capture Home
+          capture Mini -mini
+          capture Album -album
+          capture Songs -songs
+          capture Settings -settings
+          capture Search -search
+          capture Library -library
+          capture Player -player
+          capture Lyrics -player -lyrics
+          capture Queue -player -queue
       - uses: actions/upload-artifact@v4
         with:
           name: Brew-preview
-          path: Library.png
+          path: Screens/
           if-no-files-found: error

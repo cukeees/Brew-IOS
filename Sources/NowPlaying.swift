@@ -1,108 +1,232 @@
 import SwiftUI
 
 struct NowPlaying: View {
-    @EnvironmentObject var p: Player
+    @EnvironmentObject var p:Player
     @Environment(\.dismiss) var dismiss
-    @State private var tab = 0
-    @State private var scrub: Double?
-    var body: some View {
-        if let song = p.current {
-            VStack(spacing: 18) {
-                HStack {
-                    Button("Close", systemImage: "chevron.down") { dismiss() }.labelStyle(.iconOnly)
-                    Picker("Now playing", selection: $tab) {
-                        Text("Cover").tag(0)
-                        Text("Lyrics").tag(1)
-                        Text("Queue").tag(2)
-                    }.pickerStyle(.segmented)
-                }
-                Group {
-                    if tab == 0 {
-                        Cover(song: song, large: true).shadow(color: .black.opacity(0.35), radius: 16, y: 8)
-                    } else if tab == 1 {
-                        LyricView(song: song).id(song.id)
-                    } else {
-                        ScrollViewReader { scroll in
-                            ScrollView {
-                                LazyVStack(spacing: 12) {
-                                    ForEach(p.queue.indices, id: \.self) { i in
-                                        Button { p.start(p.queue, at: i) } label: {
-                                            TrackLabel(song: p.queue[i]).foregroundStyle(i == p.index ? Color.rose : .white)
-                                        }.id(i)
-                                    }
-                                }
-                            }.onAppear { scroll.scrollTo(p.index, anchor: .top) }
+    @AppStorage("artBackdrop") private var backdrop = true
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var mode = 0
+    @State private var saveQueue = false
+    @State private var queueTitle = ""
+    var body:some View {
+        ZStack {
+            Color.roast.ignoresSafeArea()
+            if let t = p.current {
+                ZStack { background(t).id(t.cover ?? t.id).transition(.opacity) }
+                    .animation(reduce ? nil : .easeInOut(duration:0.45),value:t.cover)
+                VStack(spacing:6) {
+                    HStack {
+                        Button { dismiss() } label: { Glyph("chevDown").frame(width:44,height:44) }.accessibilityLabel("Close")
+                        VStack(spacing:1) {
+                            Text("Playing from").font(.brew(11)).foregroundStyle(.white.opacity(0.7))
+                            Text(p.source).font(.brew(13,"Bold")).lineLimit(1)
+                        }.frame(maxWidth:.infinity)
+                        SongMenu(song:t)
+                    }.padding(.horizontal,-10)
+                    if mode != 0 { HStack { TrackLabel(song:t); Heart(song:t) } }
+                    ZStack {
+                        switch mode {
+                        case 1: LyricView(song:t,progress:p.progress).id(t.id).transition(.opacity)
+                        case 2: QueuePage().transition(.opacity)
+                        default:
+                            Cover(song:t,large:true,radius:10).id(t.id).shadow(color:.black.opacity(0.45),radius:25,y:20)
+                                .scaleEffect(p.playing || reduce ? 1 : 0.94)
+                                .animation(reduce ? nil : .snappy(duration:0.33),value:p.playing)
+                                .transition(.opacity)
+                                .padding(.vertical,10).gesture(DragGesture(minimumDistance:35).onEnded { v in
+                                    if v.translation.height > 75 { dismiss() }
+                                    else if v.translation.width < -50 { p.next() }
+                                    else if v.translation.width > 50 { p.previous() }
+                                })
                         }
+                    }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                        .animation(reduce ? nil : .easeInOut(duration:0.3),value:t.id)
+                    if mode == 0 {
+                        HStack {
+                            VStack(alignment:.leading,spacing:2) {
+                                SongTitle(song:t).font(.brew(22,"ExtraBold")).tracking(-0.22).contentTransition(.interpolate)
+                                Text(t.artist).font(.brew(16,"Regular")).foregroundStyle(.white.opacity(0.72))
+                            }.lineLimit(1)
+                            Spacer()
+                            Heart(song:t)
+                        }.padding(.top,8).animation(reduce ? nil : .easeOut(duration:0.23),value:t.id)
                     }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text(song.title).font(.title2.bold()).lineLimit(2)
-                        Text(song.artist).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer()
-                    Button { Task { await p.like(song) } } label: {
-                        Image(systemName: p.likes.contains(song.id) ? "heart.fill" : "heart").font(.title2)
-                    }.accessibilityLabel(p.likes.contains(song.id) ? "Unlike" : "Like")
-                }
-                VStack(spacing: 0) {
-                    Slider(value: Binding(get: { min(scrub ?? p.seconds, max(1,p.duration)) }, set: { scrub = $0 }),
-                           in: 0...max(1,p.duration), onEditingChanged: { editing in
-                        if !editing, let target = scrub { p.seek(target); scrub = nil }
-                    }).disabled(p.duration <= 0).accessibilityLabel("Playback position")
-                    HStack { Text(stamp(scrub ?? p.seconds)); Spacer(); Text(stamp(p.duration)) }
-                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                }
-                HStack(spacing: 40) {
-                    Button { p.previous() } label: { Image(systemName: "backward.fill") }.accessibilityLabel("Previous")
-                    Button { p.toggle() } label: {
-                        Image(systemName: p.playing ? "pause.fill" : "play.fill")
-                            .frame(width: 72, height: 72).background(Color.rose, in: Circle()).foregroundStyle(Color.roast)
-                    }.accessibilityLabel(p.playing ? "Pause" : "Play")
-                    Button { p.next() } label: { Image(systemName: "forward.fill") }
-                        .disabled(p.index + 1 >= p.queue.count).accessibilityLabel("Next")
-                }.font(.title).padding(.bottom)
-            }.padding(24).background(Color.roast.ignoresSafeArea()).onChange(of: p.index) { scrub = nil }
-            .alert("Brew", isPresented: Binding(get: { p.message != nil }, set: { if !$0 { p.message = nil } })) {
+                    BrewSeek(progress:p.progress).id(t.id)
+                    controls
+                    footer
+                }.padding(.horizontal,22).padding(.bottom,8)
+            }
+        }.buttonStyle(.plain).foregroundStyle(Color.cream)
+            .alert("Brew",isPresented:Binding(get:{ p.message != nil },set:{ if !$0 { p.message = nil } })) {
                 Button("OK") { p.message = nil }
             } message: { Text(p.message ?? "") }
-        }
+            .onChange(of:p.showLyrics,initial:true) {
+                if p.showLyrics { mode = 1; p.showLyrics = false }
+            }
+            .onAppear {
+                #if DEBUG
+                if p.preview && ProcessInfo.processInfo.arguments.contains("-lyrics") { mode = 1 }
+                if p.preview && ProcessInfo.processInfo.arguments.contains("-queue") { mode = 2 }
+                #endif
+            }
     }
-    func stamp(_ value: Double) -> String {
-        let n = Int(max(0, value))
-        return String(format: "%d:%02d", n / 60, n % 60)
+    func background(_ t:Song) -> some View {
+        GeometryReader { g in
+            ZStack {
+                LinearGradient(colors:[Color(brew:0x7b414c),Color.roast,Color(brew:0x402533)],startPoint:.topLeading,endPoint:.bottomTrailing)
+                AsyncImage(url:backdrop ? t.art : nil) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill().scaleEffect(1.3).blur(radius:65) }
+                }
+                LinearGradient(colors:[.black.opacity(0.36),Color.roast.opacity(0.75)],startPoint:.top,endPoint:.bottom)
+            }.frame(width:g.size.width,height:g.size.height).clipped()
+        }.ignoresSafeArea().allowsHitTesting(false)
+    }
+    var controls:some View {
+        HStack(spacing:0) {
+            Button { p.changeShuffle() } label: { Glyph("shuffle").frame(width:44,height:48).foregroundStyle(p.shuffled ? Color.rose : .cream) }.accessibilityLabel("Shuffle")
+            Spacer()
+            Button { p.previous() } label: { Glyph("prev",30).frame(width:44,height:48) }.accessibilityLabel("Previous")
+            Spacer()
+            Button { p.toggle() } label: {
+                Glyph(p.playing ? "pause" : "play",30).foregroundStyle(Color.roast).frame(width:72,height:72).background(.white,in:Circle())
+            }.accessibilityLabel(p.playing ? "Pause" : "Play")
+            Spacer()
+            Button { p.next() } label: { Glyph("next",30).frame(width:44,height:48) }.accessibilityLabel("Next")
+            Spacer()
+            Button { p.cycleRepeat() } label: {
+                Glyph(p.repeatMode == 1 ? "repeat1" : "repeat").foregroundStyle(p.repeatMode == 0 ? Color.cream : .rose).frame(width:44,height:48)
+            }.accessibilityLabel(["Repeat off","Repeat one","Repeat all"][p.repeatMode])
+        }.padding(.top,8)
+    }
+    var footer:some View {
+        HStack {
+            Menu {
+                ForEach([Float(0.75),1,1.25,1.5,1.75,2],id:\.self) { value in
+                    Button(String(format:"%gx",value)) { p.changeSpeed(value) }
+                }
+            } label: { Text(String(format:"%gx",p.speed)).font(.brew(14,"ExtraBold")).frame(minWidth:44,minHeight:44) }
+            Spacer()
+            Button { queueTitle = "Queue · "+p.source; saveQueue = true } label: {
+                Image(systemName:"text.badge.plus").frame(width:44,height:44)
+            }.accessibilityLabel("Save queue as playlist")
+                .alert("Save queue as playlist",isPresented:$saveQueue) {
+                    TextField("Playlist name",text:$queueTitle)
+                    Button("Cancel",role:.cancel) {}
+                    Button("Save") { Task { await p.createPlaylist(queueTitle,including:p.queue.map(\.id)) } }
+                }
+            Spacer()
+            modeButton(1,"lyrics")
+            Spacer()
+            modeButton(2,"queue")
+        }.padding(.top,6)
+    }
+    func modeButton(_ n:Int,_ icon:String) -> some View {
+        Button { withAnimation(reduce ? nil : .snappy(duration:0.2)) { mode = mode == n ? 0 : n } } label: {
+            Glyph(icon).frame(width:44,height:44).foregroundStyle(n == mode ? Color.rose : .cream)
+                .background(.white.opacity(n == mode ? 0.1 : 0),in:Circle())
+        }.accessibilityLabel(icon)
     }
 }
 
 struct LyricView: View {
     @EnvironmentObject var p: Player
     let song: Song
+    @ObservedObject var progress:PlaybackProgress
+    @AppStorage("lyricSize") private var lyricSize = 30
+    @AppStorage("lyricPink") private var pink = false
+    @Environment(\.accessibilityReduceMotion) private var reduceLyrics
+    @State private var following = true
+    @State private var offsetAdjust = 0.0
+    @State private var tuning = false
     @State private var lines = [Lyrics.Line]()
     @State private var synced = false
     @State private var status = "Loading lyrics…"
+    private func adjust(_ delta:Double) {
+        offsetAdjust = max(-10,min(10,((offsetAdjust + delta)*10).rounded()/10))
+        UserDefaults.standard.set(offsetAdjust,forKey:"lyric-offset-"+song.id)
+    }
+    func renderLine(_ index:Int,_ active:Int?,_ offset:Double) -> Text {
+        let line = lines[index]
+        let highlight:Color = pink ? .pale : .cream
+        guard active == index else {
+            return Text(line.text).foregroundColor(synced ? .white.opacity(index < (active ?? -1) ? 0.55 : 0.32) : .cream)
+        }
+        guard let words = line.words, !words.isEmpty else { return Text(line.text).foregroundColor(highlight) }
+        var text = Text("")
+        for (i,w) in words.enumerated() {
+            let space = w.space == true && i < words.count-1 && !w.text.hasSuffix(" ")
+            let elapsed = progress.time - offset - (w.start ?? line.start ?? 0)
+            let lit = elapsed >= 0
+            let accent = pink ? Color.pale : .cream
+            let tone = lit ? (!reduceLyrics && elapsed < 0.26 ? Color.rose : accent) : Color.white.opacity(0.35)
+            text = text + Text(w.text + (space ? " " : "")).foregroundColor(tone)
+        }
+        return text
+    }
     var body: some View {
-        let offset = song.m.lyricsOffset ?? 0
-        let active = synced ? lines.lastIndex { ($0.start ?? .infinity) + offset <= p.seconds } : nil
+        let offset = (song.m.lyricsOffset ?? 0) + offsetAdjust
+        let active = synced ? lines.lastIndex { ($0.start ?? .infinity) + offset <= progress.time } : nil
+        if synced && !lines.isEmpty {
+            HStack(spacing:10) {
+                Button { tuning.toggle() } label: {
+                    Label(tuning ? "Done" : "Timing",systemImage:"slider.horizontal.3")
+                        .font(.brew(13,"Bold")).foregroundStyle(Color.pale).frame(height:38)
+                }
+                Spacer()
+                if tuning {
+                    Button { adjust(-0.1) } label: { Image(systemName:"minus.circle").frame(width:34,height:38) }.accessibilityLabel("Lyrics earlier")
+                    Button(String(format:"%+.1fs",offsetAdjust)) { adjust(-offsetAdjust) }.monospacedDigit().accessibilityLabel("Reset lyric timing")
+                    Button { adjust(0.1) } label: { Image(systemName:"plus.circle").frame(width:34,height:38) }.accessibilityLabel("Lyrics later")
+                } else if let active {
+                    Text("\(active+1) / \(lines.count)").font(.brew(12)).monospacedDigit().foregroundStyle(Color.latte)
+                }
+            }
+        }
         ScrollViewReader { proxy in
             ScrollView {
                 if lines.isEmpty { Text(status).padding(.top, 60).foregroundStyle(.secondary) }
-                VStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 18) {
                     ForEach(lines.indices, id: \.self) { i in
                         Button {
-                            if let t = lines[i].start { p.seek(max(0, t + offset)) }
+                            if synced, let t = lines[i].start { following = true; p.seek(max(0, t + offset)) }
                         } label: {
-                            Text(lines[i].text).font(.title2.bold()).multilineTextAlignment(.leading)
-                                .foregroundStyle(active == i ? Color.rose : .white.opacity(synced ? 0.55 : 1))
-                        }.buttonStyle(.plain).disabled(!synced || lines[i].start == nil).id(i)
+                            renderLine(i,active,offset).font(.brew(CGFloat(lyricSize),"ExtraBold")).multilineTextAlignment(.leading)
+
+                        }.buttonStyle(.plain).id(i)
+                            .contextMenu {
+                                ShareLink(item:lines[i].text+"\n— "+song.title+" · "+song.artist) {
+                                    Label("Share this line",systemImage:"square.and.arrow.up")
+                                }
+                            }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.onChange(of: active) {
-                if let active { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(active, anchor: .center) } }
+            }.simultaneousGesture(DragGesture(minimumDistance:12).onChanged { _ in
+                if synced { following = false }
+            }).onChange(of: active,initial:true) {
+                guard following else { return }
+                if let active { withAnimation(reduceLyrics ? nil : .easeOut(duration:0.25)) { proxy.scrollTo(active, anchor: .center) } }
+            }
+            .overlay(alignment:.bottom) {
+                if !following, let active {
+                    Button("Back to the song") {
+                        following = true
+                        withAnimation { proxy.scrollTo(active,anchor:.center) }
+                    }.font(.brew(14,"Bold")).padding(.horizontal,18).padding(.vertical,11)
+                        .foregroundStyle(Color.ink).background(Color.rose,in:Capsule()).shadow(radius:8)
+                }
             }
         }.task {
+            offsetAdjust = UserDefaults.standard.double(forKey:"lyric-offset-"+song.id)
             do {
                 if p.preview {
-                    lines = ["Pour another cup", "Watch the sky turn pink", "Let the morning in"].enumerated().map { Lyrics.Line(start: Double($0.offset * 4), text: $0.element) }
+                    lines = ["Pour another cup", "Watch the sky turn pink", "Let the morning in"].enumerated().map { i, phrase in
+                        let base = Double(i * 4)
+                        var line = Lyrics.Line(start:base,text:phrase)
+                        line.words = phrase.components(separatedBy:" ").enumerated().map { j, word in
+                            Lyrics.Word(text:word,start:base + Double(j)*0.65,space:true)
+                        }
+                        return line
+                    }
                     synced = true
                     return
                 }

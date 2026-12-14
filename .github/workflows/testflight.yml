@@ -2,6 +2,10 @@ name: Brew TestFlight
 on:
   workflow_dispatch:
     inputs:
+      widgets:
+        description: 'Include Brew widgets (requires WIDGET_PROFILE_BASE64)'
+        type: boolean
+        default: false
       runner:
         description: 'Mac for this build'
         type: choice
@@ -38,10 +42,11 @@ jobs:
           set -euo pipefail
           xcodebuild -version
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
-          xcodegen generate
           mkdir -p "$RUNNER_TEMP/brew"
       - name: Verify Apple profile and signing identity
         env:
+          INCLUDE_WIDGETS: ${{ inputs.widgets }}
+          WIDGET_PROFILE: ${{ secrets.WIDGET_PROFILE_BASE64 }}
           CERT: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
           PASSWORD: ${{ secrets.P12_PASSWORD }}
           PROFILE: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
@@ -53,29 +58,12 @@ jobs:
           printf '%s' "$PROFILE" | tr -d '[:space:]' | base64 -D > profile.mobileprovision
           printf '%s' "$CERT" | tr -d '[:space:]' | base64 -D > identity.p12
           security cms -D -i profile.mobileprovision > profile.plist
-          python3 - <<'PY'
-          import datetime, hashlib, plistlib, pathlib, re
-          p = plistlib.loads(pathlib.Path('profile.plist').read_bytes())
-          team, uuid = p['TeamIdentifier'][0], p['UUID']
-          bundle = 'com.cukees.brew'
-          if not re.fullmatch('[A-Z0-9]{10}', team) or not re.fullmatch('[A-Fa-f0-9-]{36}', uuid):
-              raise SystemExit('Invalid profile identifiers')
-          e = p['Entitlements']
-          if e['application-identifier'].split('.',1)[-1] != bundle:
-              raise SystemExit('Select the App Store Connect profile for com.cukees.brew')
-          if e.get('get-task-allow') or p.get('ProvisionsAllDevices') or 'ProvisionedDevices' in p or not e.get('beta-reports-active'):
-              raise SystemExit('An App Store Connect distribution profile is required')
-          if p['ExpirationDate'] <= datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None):
-              raise SystemExit('Profile expired')
-          pathlib.Path('team').write_text(team)
-          pathlib.Path('uuid').write_text(uuid)
-          pathlib.Path('fingerprints').write_text(''.join(hashlib.sha1(c).hexdigest().upper()+'\n' for c in p['DeveloperCertificates']))
-          options = dict(method='app-store-connect',destination='export',teamID=team,
-              signingStyle='manual',signingCertificate='Apple Distribution',
-              provisioningProfiles={bundle:uuid},manageAppVersionAndBuildNumber=False,
-              testFlightInternalTestingOnly=True)
-          pathlib.Path('ExportOptions.plist').write_bytes(plistlib.dumps(options))
-          PY
+          if [[ "$INCLUDE_WIDGETS" == true ]]; then
+            : "${WIDGET_PROFILE:?Add WIDGET_PROFILE_BASE64 or uncheck Include Brew widgets}"
+            printf '%s' "$WIDGET_PROFILE" | tr -d '[:space:]' | base64 -D > widget.mobileprovision
+            security cms -D -i widget.mobileprovision > widget.plist
+          fi
+          (cd "$GITHUB_WORKSPACE" && python3 prepare_release.py "$RUNNER_TEMP/brew" "$INCLUDE_WIDGETS")
           kc="$PWD/brew.keychain-db"
           pass=$(openssl rand -hex 32)
           security create-keychain -p "$pass" "$kc"
@@ -92,15 +80,19 @@ jobs:
           fi
           profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
           mkdir -p "$profiles"
-          cp profile.mobileprovision "$profiles/$(cat uuid).mobileprovision"
+          cp profile.mobileprovision "$profiles/$(head -1 uuids).mobileprovision"
+          if [[ "$INCLUDE_WIDGETS" == true ]]; then
+            cp widget.mobileprovision "$profiles/$(tail -1 uuids).mobileprovision"
+          fi
       - name: Archive Brew for iPhone
         run: |
           set -euo pipefail
           d="$RUNNER_TEMP/brew"
+          xcodegen generate --spec BrewRelease.yml
           xcodebuild -quiet -project Brew.xcodeproj -scheme Brew -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$d/Brew.xcarchive" \
             CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$(cat "$d/team")" \
-            CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER="$(cat "$d/uuid")" \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
             MARKETING_VERSION=1.0 CURRENT_PROJECT_VERSION="$(date -u +%s)" archive
       - name: Export internal TestFlight build
         run: |
@@ -129,7 +121,10 @@ jobs:
         run: |
           d="$RUNNER_TEMP/brew"
           security delete-keychain "$d/brew.keychain-db" 2>/dev/null || true
-          if [[ -s "$d/uuid" ]]; then
-            rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$(cat "$d/uuid").mobileprovision"
+          if [[ -s "$d/uuids" ]]; then
+            while IFS= read -r uuid; do
+              rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$uuid.mobileprovision"
+            done < "$d/uuids"
           fi
           rm -rf "$d"
+          rm -f BrewRelease.yml

@@ -1,24 +1,48 @@
 import Foundation
 
 struct Song: Identifiable, Decodable {
-    struct Meta: Decodable { let title, artist, album: String?; let lyricsOffset: Double? }
+    struct Meta: Decodable { let title, artist, album: String?; let lyricsOffset: Double?
+        var albumArtist: String? = nil
+        var genre: String? = nil
+        var track: Int? = nil
+        enum CodingKeys: String, CodingKey { case title, artist, album, lyricsOffset, albumArtist, genre, track }
+        init(title: String?, artist: String?, album: String?, lyricsOffset: Double?) {
+            self.title = title; self.artist = artist; self.album = album; self.lyricsOffset = lyricsOffset
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(title: try? c.decode(String.self, forKey: .title), artist: try? c.decode(String.self, forKey: .artist),
+                      album: try? c.decode(String.self, forKey: .album), lyricsOffset: try? c.decode(Double.self, forKey: .lyricsOffset))
+            genre = try? c.decode(String.self, forKey: .genre)
+            albumArtist = try? c.decode(String.self, forKey: .albumArtist)
+            track = try? c.decode(Int.self, forKey: .track)
+        }
+     }
     let id, akey: String
     let cover: String?
     let m: Meta
     let addedAt: Double?
+    var updated: Double? = nil
     var title: String { m.title ?? "Untitled" }
     var artist: String { m.artist ?? "Unknown artist" }
     var art: URL? { cover.map { API.root.appendingPathComponent("m/c/" + $0 + ".t") } }
 }
 struct Mix: Decodable, Identifiable { let id, name: String; let ids: [String] }
 struct Library: Decodable {
+    struct Account: Decodable { let name: String; let kind: String? }
+    let me: Account?
     struct Status: Decodable {
         let id: String
         let liked: Bool
+        let likedAt, last: Double
+        let plays: Int
         init(from decoder: Decoder) throws {
             var row = try decoder.unkeyedContainer()
             id = try row.decode(String.self)
             liked = try row.decode(Int.self) == 1
+            likedAt = try row.decodeIfPresent(Double.self) ?? 0
+            plays = try row.decodeIfPresent(Int.self) ?? 0
+            last = try row.decodeIfPresent(Double.self) ?? 0
         }
     }
     let tracks: [Song]
@@ -26,7 +50,20 @@ struct Library: Decodable {
     let state: [Status]
 }
 struct Lyrics: Decodable {
-    struct Line: Decodable { let start: Double?; let text: String }
+    struct Word: Decodable { let text: String; let start: Double?; let space: Bool? }
+    struct Line: Decodable {
+        let start: Double?
+        let text: String
+        var words: [Word]? = nil
+        enum CodingKeys: String, CodingKey { case start,text,words }
+        init(start: Double?,text:String) { self.start = start; self.text = text }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy:CodingKeys.self)
+            start = try? c.decode(Double.self,forKey:.start)
+            text = (try? c.decode(String.self,forKey:.text)) ?? ""
+            words = try? c.decode([Word].self,forKey:.words)
+        }
+    }
     struct Model: Decodable { let synced: Bool?; let lines: [Line] }
     let model: Model?
 }
@@ -53,3 +90,43 @@ enum API {
         return try JSONDecoder().decode(Library.self,from:data)
     }
 }
+
+struct CollectionCard: Identifiable {
+    let id, name, subtitle: String
+    let tracks: [Song]
+    var round: Bool { id.hasPrefix("artist:") }
+    static func count(_ n: Int) -> String { "\(n) song" + (n == 1 ? "" : "s") }
+}
+
+struct Catalog {
+    var lookup = [String: Song]()
+    var albums = [CollectionCard]()
+    var artists = [CollectionCard]()
+    var picks = [String]()
+    init(_ songs: [Song] = []) {
+        var counts = [String:Int]()
+        for t in songs {
+            lookup[t.id] = t
+            for key in [t.artist, t.m.genre ?? ""] where !key.isEmpty && key.count <= 32 && key != "Unknown artist" {
+                counts[key, default: 0] += 1
+            }
+        }
+        picks = Array(counts.keys.sorted {
+            counts[$0] == counts[$1] ? $0 < $1 : counts[$0,default:0] > counts[$1,default:0]
+        }.prefix(6))
+        let groups = Dictionary(grouping: songs.filter { !($0.m.album ?? "").isEmpty }) {
+            (($0.m.album ?? "") + "|" + ($0.m.albumArtist ?? $0.artist)).lowercased()
+        }
+        for (key, tracks) in groups where tracks.count >= 2 {
+            guard let first = tracks.first, let name = first.m.album else { continue }
+            let ordered = tracks.sorted { ($0.m.track ?? 0) < ($1.m.track ?? 0) }
+            albums.append(CollectionCard(id:"album:"+key, name:name, subtitle:first.m.albumArtist ?? first.artist, tracks:ordered))
+        }
+        albums.sort { ($0.tracks.map { $0.addedAt ?? 0 }.max() ?? 0) > ($1.tracks.map { $0.addedAt ?? 0 }.max() ?? 0) }
+        for (key, tracks) in Dictionary(grouping:songs, by:{ $0.artist.lowercased() }) {
+            artists.append(CollectionCard(id:"artist:"+key, name:tracks[0].artist, subtitle:CollectionCard.count(tracks.count), tracks:tracks))
+        }
+        artists.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+}
+struct LyricHit: Decodable, Identifiable { let id, line: String; let start: Double? }
