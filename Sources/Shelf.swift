@@ -19,7 +19,7 @@ struct Shelf: View {
     @State private var flashID = UUID()
     @Environment(\.scenePhase) private var phase
     private var ambient:some View {
-        BrewSky(song:detail?.tracks.first ?? p.current,playing:p.playing,celebration:p.celebration)
+        BrewSky(song:detail?.tracks.first ?? p.current,playing:p.playing,celebration:p.celebration,aura:p.aura)
             .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
     }
     @ViewBuilder private var entrance:some View {
@@ -58,11 +58,23 @@ struct Shelf: View {
             }.id(detail?.id ?? tab.rawValue)
                 .transition(reduce ? .opacity : .opacity.combined(with:.offset(y:8)))
                 .scrollDismissesKeyboard(.immediately)
-                .refreshable { await p.refresh() }
+                .refreshable { await Task { await p.refresh() }.value }
             if let t = p.current { mini(t).transition(.move(edge:.bottom).combined(with:.opacity)) }
             bar
         }.animation(.snappy(duration:0.25),value:p.current != nil).buttonStyle(BrewPress()).background { ambient }
         .overlay(alignment:.top) { Garland().offset(y:-8) }
+        .overlay(alignment:.bottom) {
+            if let notice = p.notice {
+                Text(notice).font(.brew(14,"Bold")).foregroundStyle(Color.ink)
+                    .padding(.horizontal,16).padding(.vertical,10)
+                    .background(Color.cream,in:Capsule())
+                    .shadow(color:.black.opacity(0.35),radius:12,y:6)
+                    .padding(.bottom,p.current == nil ? 80 : 150)
+                    .transition(.move(edge:.bottom).combined(with:.opacity))
+                    .allowsHitTesting(false)
+            }
+        }
+        .animation(reduce ? nil : .snappy(duration:0.25),value:p.notice)
     }
     var body:some View {
         shelves.overlay { entrance }
@@ -94,7 +106,7 @@ struct Shelf: View {
         .onChange(of:tab) { p.sound("whoosh") }
         .onChange(of:detail?.id) { p.sound(detail == nil ? "whoosh" : "sparkle") }
         .onChange(of:p.current?.id) {
-            if phase == .active && !expanded && !welcome && intros && !reduce {
+            if phase == .active && !expanded && !welcome && intros && !reduce && p.loaded {
                 flashID = UUID()
                 flash = p.current
             } else { flash = nil }

@@ -111,25 +111,89 @@ struct SongRows: View {
         LazyVStack(spacing:0) {
             ForEach(tracks.indices,id:\.self) { i in
                 let t = tracks[i]
+                // Only light up the playing song in the list it is playing from (a playlist, not also its album).
+                let here = p.current?.id == t.id && p.source == label
                 HStack(spacing:4) {
                     Button { p.begin(tracks,at:i,from:label) } label: {
-                        if numbered {
-                            Text(String(t.m.track ?? i+1)).font(.brew(12)).monospacedDigit()
-                                .frame(minWidth:18).foregroundStyle(Color.latte)
-                        }
-                        TrackLabel(song:t,active:p.current?.id == t.id)
+                        TrackLabel(song:t,active:here)
                     }
-                    if p.current?.id == t.id { Meter(playing:p.playing) }
+                    if here { Meter(playing:p.playing) }
                     if p.likes.contains(t.id) { Glyph("heartFill",15).foregroundStyle(Color.rose) }
                     SongMenu(song:t).foregroundStyle(Color.faded)
                 }.frame(minHeight:62).padding(.leading,6)
-                .background { if p.current?.id == t.id { RoundedRectangle(cornerRadius:7).fill(Color.rose.opacity(0.12)) } }
-                .overlay(alignment:.leading) { if p.current?.id == t.id { Capsule().fill(Color.rose).frame(width:2,height:46) } }
+                .background { if here { RoundedRectangle(cornerRadius:7).fill(Color.rose.opacity(0.12)) } }
+                .overlay(alignment:.leading) { if here { Capsule().fill(Color.rose).frame(width:2,height:46) } }
+                .modifier(SwipeToQueue(song:t))
                 .modifier(Rise(index:entrance ? i : 99))
             }
         }
     }
 }
+// Swipe a song to the right to add it to the queue (like on the web). A short pull shows a pink
+// "Queue" pill under the row; past the line it turns solid with a little tap, and letting go adds the song.
+struct SwipeToQueue: ViewModifier {
+    @EnvironmentObject var p:Player
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    let song:Song
+    @State private var shift:CGFloat = 0
+    @State private var armed = false
+    @State private var tracking = false
+    @State private var decided = false
+    @GestureState private var dragging = false
+    private func settle() {
+        tracking = false
+        decided = false
+        armed = false
+        withAnimation(reduce ? nil : .spring(response:0.32,dampingFraction:0.78)) { shift = 0 }
+    }
+    func body(content:Content) -> some View {
+        content
+            .offset(x:shift)
+            .background(alignment:.leading) {
+                if shift > 2 {
+                    HStack(spacing:6) {
+                        Glyph("queue",15)
+                        Text("Queue").font(.brew(13,"ExtraBold"))
+                    }
+                    .foregroundStyle(armed ? Color.ink : Color.pale)
+                    .padding(.horizontal,12).padding(.vertical,7)
+                    .background(armed ? Color.rose : Color.rose.opacity(0.16),in:Capsule())
+                    .scaleEffect(armed && !reduce ? 1.06 : 1)
+                    .opacity(Double(min(1,shift/36)))
+                    .padding(.leading,8)
+                    .animation(reduce ? nil : .snappy(duration:0.18),value:armed)
+                }
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance:16)
+                    .updating($dragging) { _,state,_ in state = true }
+                    .onChanged { v in
+                        let dx = v.translation.width, dy = v.translation.height
+                        // Only clearly sideways drags to the right; up and down stays scrolling.
+                        if !decided {
+                            decided = true
+                            tracking = dx > 0 && dx > abs(dy) * 1.6
+                        }
+                        guard tracking else { return }
+                        shift = max(0,min(120,dx * 0.8))
+                        let ready = shift >= 76
+                        if ready != armed { armed = ready }
+                    }
+                    .onEnded { _ in
+                        if tracking && armed {
+                            let idle = !p.loaded
+                            p.append(song)
+                            p.note(idle ? "Playing " + song.title : "Added to queue")
+                        }
+                        settle()
+                    }
+            )
+            // If the system takes the touch over (scrolling, a call), slide back without queueing.
+            .onChange(of:dragging) { _,now in if !now && (tracking || decided) { settle() } }
+            .sensoryFeedback(.impact(weight:.medium),trigger:armed) { _,now in now }
+    }
+}
+
 struct ProgressLine: View {
     @ObservedObject var progress:PlaybackProgress
     let duration:Double

@@ -65,6 +65,8 @@ struct Root: View {
                 do { try await Task.sleep(for:.seconds(30)) } catch { return }
             }
         }
+        // Remember the queue and position so Brew can pick up where you left off next time.
+        .onChange(of:phase) { if phase != .active { p.saveSession() } }
         .alert("Brew", isPresented: Binding(get: { p.message != nil }, set: { if !$0 { p.message = nil } })) {
             Button("OK") { p.message = nil }
         } message: { Text(p.message ?? "") }

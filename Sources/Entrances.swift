@@ -125,19 +125,29 @@ struct BrewExtras:View {
     @AppStorage("musicBear") var bear = true
     @AppStorage("brewIntros") var intros = true
     @AppStorage("brewVideo") var video = true
+    @AppStorage("lockLyrics") var lockLyrics = true
+    @AppStorage("songAura") var aura = true
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
+            Text("Lock Screen").font(.brew(20,"ExtraBold"))
+            VStack(alignment:.leading,spacing:12) {
+                Toggle("Lyrics on the Lock Screen",isOn:$lockLyrics)
+                Text("The line being sung shows on your Lock Screen and in the Dynamic Island while Brew plays. Start a song with Brew open; it then follows every song by itself. Needs a build with Brew widgets.").font(.brew(13)).foregroundStyle(Color.latte)
+            }.padding().background(Color.mocha,in:RoundedRectangle(cornerRadius:16))
+            .onChange(of:lockLyrics) { if lockLyrics { p.liveUpdate() } else { LiveLyrics.shared.stop() } }
             Text("Sounds & motion").font(.brew(20,"ExtraBold"))
             VStack(alignment:.leading,spacing:12) {
                 Picker("Crossfade",selection:$p.crossfade) {
                     Text("Off").tag(0)
                     ForEach([1,2,3,4,6],id:\.self) { n in Text("\(n) seconds").tag(n) }
                 }.pickerStyle(.menu)
-                Text("Blends into the next song at normal speed. Turn off for continuous albums.").font(.brew(13)).foregroundStyle(Color.latte)
+                Text("Off: each song starts the moment the last one ends, with no gap. On: the next song fades in over the end of this one (uses more data).").font(.brew(13)).foregroundStyle(Color.latte)
                 Toggle("Interface sounds",isOn:$sounds)
                 Text("Soft taps and chimes while music is paused.").font(.brew(13)).foregroundStyle(Color.latte)
                 Toggle("Opening animations",isOn:$intros)
                 Toggle("Cookies & music notes",isOn:$sky)
+                Toggle("Song aura",isOn:$aura)
+                Text("The sky takes each cover's colour, and what falls matches it: hearts, stars, petals, snow, bubbles or notes.").font(.brew(13)).foregroundStyle(Color.latte)
                 Toggle("Seasonal decorations",isOn:$seasons)
                 Toggle("Music bear",isOn:$bear)
                 Group {

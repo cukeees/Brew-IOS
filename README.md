@@ -1,11 +1,36 @@
-# Brew Native 0.5.0 · Windows to iPhone
+# Brew Native 0.6.0 · Windows to iPhone
+
+**Start with BREW-IOS-0.6.0.md** (next to this file): what changed in 0.5.1 and 0.6.0, the step-by-step setup for lyrics on the Lock Screen, and how to test everything.
+
+## What's new in 0.6.0
+
+- Lyrics on the Lock Screen and in the Dynamic Island (a Live Activity). Needs a build with Brew widgets: see BREW-IOS-0.6.0.md.
+- Song aura: the background takes the playing cover's colour, and what falls matches it (hearts, stars, petals, snow, bubbles, notes). The player glows in the same colour.
+- The falling cookies and snow move again (they now run on a real animation clock; Low Power Mode slows them instead of freezing them).
+- Pick up where you left off: after closing Brew, the queue, song and position come back (paused).
+- Sleep timer: "End of this song".
+- Queue: swipe an upcoming song left to remove it, and a Clear button for Up next.
+- A light tap when you play or pause.
+
+## What's new in 0.5.1
+
+- Song changes: crossfade is now Off by default (new setting key, so everyone starts at Off). Songs hand over with no gap and no overlap. Turning crossfade on still works, but the next song only starts fading in once it has buffered enough to play smoothly; otherwise it plays normally.
+- Pull to refresh no longer shows "cancelled". The refresh runs on its own, and a cancelled request is never shown as an error.
+- Swipe any song row to the right to add it to the queue: a pink Queue pill appears, turns solid with a tap past the line, and a little "Added to queue" note pops up.
+- Album rows no longer show the track number above the title.
+- The playing song is only highlighted in the list it plays from (a playlist, not also its album or New in Brew).
+- Wrapped redesigned after the web version: a big hours/minutes hero on a plum-and-caramel glow, Song of the year with a big cover, top songs and top artists with pink ranks and covers, a pink "Mostly a night listener" card, busiest hour, month-by-month (or day-by-day) bars, and a cleaner share picture.
+
+Run Actions → Brew iPhone preview first. It compiles the app and makes screenshots before anything goes to TestFlight.
+
+
 
 Copy this complete source update over the existing Brew-IOS project, including Tests and .github. The app still uses com.cukees.brew and the existing cukees.com library. TestFlight uses marketing version 1.0 with a fresh build number for each run.
 
 ## What to try first
 
 - Play a word-timed song. The current phrase reads the player clock up to 60 times a second. Check fast syllables, scrubbing and changing playback speed.
-- Settings → Sounds & motion → Crossfade defaults to two seconds. Off keeps the regular queue. At normal speed on tracks over ten seconds and longer than twice the fade, Brew prepares an overlapping stream for the next queued song. This may use extra data. Repeat-one, external playback and slow streams can fall back to normal playback. Try pausing, skipping and locking during a fade.
+- Settings → Sounds & motion → Crossfade defaults to Off (0.5.1). Off keeps the regular queue. At normal speed on tracks over ten seconds and longer than twice the fade, Brew prepares an overlapping stream for the next queued song. This may use extra data. Repeat-one, external playback and slow streams can fall back to normal playback. Try pausing, skipping and locking during a fade.
 - Tap the moon for a sleep timer. Tap the bear on Home or Library for a surprise song. Back on rotation surfaces up to 20 likes with no plays logged in the past two weeks.
 - Tap the annual banner or Settings → Your month & year in Brew. Check the top five, play up to 25 favorites or share the poster. Logged plays of tracks still in your library count. Minutes use full track lengths and are estimates. A real account is needed.
 - Albums default to newest additions. Change the order in Library → Albums. Inside albums, disc and track numbers come first, then titles. Missing track numbers sort last within a disc.

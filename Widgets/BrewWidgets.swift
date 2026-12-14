@@ -77,7 +77,7 @@ private struct CoffeeFace:View {
         }
     }
 }
-@main struct BrewWidgets:Widget {
+struct BrewWidgets:Widget {
     var body:some WidgetConfiguration {
         StaticConfiguration(kind:"BrewCoffee",provider:CoffeeProvider()) { CoffeeFace(entry:$0) }
             .configurationDisplayName("Brew")

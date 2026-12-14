@@ -4,6 +4,7 @@ struct NowPlaying: View {
     @EnvironmentObject var p:Player
     @Environment(\.dismiss) var dismiss
     @AppStorage("artBackdrop") private var backdrop = true
+    @AppStorage("songAura") private var auraOn = true
     @Environment(\.accessibilityReduceMotion) private var reduce
     @GestureState private var pull:CGFloat = 0
     private var pullDown:some Gesture {
@@ -102,6 +103,10 @@ struct NowPlaying: View {
                     if let image = phase.image { image.resizable().scaledToFill().scaleEffect(1.3).blur(radius:65) }
                 }
                 LinearGradient(colors:[.black.opacity(0.36),Color.roast.opacity(0.75)],startPoint:.top,endPoint:.bottom)
+                if auraOn, let aura = p.aura {
+                    // The song's own colour glows up from the bottom of the player.
+                    RadialGradient(colors:[aura.color.opacity(0.3),.clear],center:.bottom,startRadius:0,endRadius:g.size.height*0.8)
+                }
             }.frame(width:g.size.width,height:g.size.height).clipped()
         }.ignoresSafeArea().allowsHitTesting(false)
     }
@@ -120,7 +125,7 @@ struct NowPlaying: View {
             Button { p.cycleRepeat() } label: {
                 Glyph(p.repeatMode == 1 ? "repeat1" : "repeat").foregroundStyle(p.repeatMode == 0 ? Color.cream : .rose).frame(width:44,height:48)
             }.accessibilityLabel(["Repeat off","Repeat one","Repeat all"][p.repeatMode])
-        }.padding(.top,8)
+        }.padding(.top,8).sensoryFeedback(.impact(weight:.light),trigger:p.playing)
     }
     var footer:some View {
         HStack {
@@ -143,13 +148,18 @@ struct NowPlaying: View {
                 if let end = p.sleepUntil {
                     Text("Pausing at " + end.formatted(date:.omitted,time:.shortened))
                     Button("Cancel timer",role:.destructive) { p.sleepTimer(nil) }
+                } else if p.sleepAfterSong {
+                    Text("Pausing after this song")
+                    Button("Cancel timer",role:.destructive) { p.sleepTimer(nil) }
                 }
+                Button("End of this song",systemImage:"music.note") { p.sleepAtEnd() }
                 ForEach([10,15,30,45,60,90],id:\.self) { minutes in
                     Button("\(minutes) minutes") { p.sleepTimer(minutes) }
                 }
             } label: {
-                Image(systemName:p.sleepUntil == nil ? "moon" : "moon.fill")
-                    .foregroundStyle(p.sleepUntil == nil ? Color.cream : Color.rose)
+                let sleeping = p.sleepUntil != nil || p.sleepAfterSong
+                Image(systemName:sleeping ? "moon.fill" : "moon")
+                    .foregroundStyle(sleeping ? Color.rose : Color.cream)
                     .frame(width:44,height:44)
             }.accessibilityLabel("Sleep timer")
             Spacer()

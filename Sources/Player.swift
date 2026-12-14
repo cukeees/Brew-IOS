@@ -30,20 +30,36 @@ import MediaPlayer
     @Published var signedIn = false
     @Published var busy = false
     @Published var message: String?
+    @Published var notice: String?
+    private var noticeTask:Task<Void,Never>?
+    func note(_ text:String) {
+        noticeTask?.cancel()
+        notice = text
+        noticeTask = Task { [weak self] in
+            do { try await Task.sleep(for:.seconds(1.8)) } catch { return }
+            self?.notice = nil
+        }
+    }
     private var artTask:Task<Void,Never>?
+    private var liveLines = [(start:Double,text:String)]()
+    private var liveSong:String?
+    private var liveFetch:Task<Void,Never>?
     private var artwork:MPMediaItemArtwork?
+    @Published private(set) var aura:SongAura?
     @Published var current: Song? = nil {
         didSet {
             guard oldValue?.id != current?.id || oldValue?.cover != current?.cover else { return }
             artTask?.cancel()
             artwork = nil
-            guard let song = current else { return }
+            guard let song = current else { aura = nil; return }
+            if oldValue?.id != song.id { loadLiveLyrics(song) }
             if let cup = BrewArt.original("cup") { artwork = LockArt.media(cup) }
-            guard let key = song.cover else { return }
+            guard let key = song.cover else { aura = nil; return }
             artTask = Task { [weak self] in
                 guard let image = await LockArt.load(key), !Task.isCancelled,
                       self?.current?.cover == key else { return }
                 self?.artwork = LockArt.media(image)
+                self?.aura = SongAura.from(image,id:key)
                 self?.publish()
             }
         }
@@ -54,14 +70,27 @@ import MediaPlayer
     @Published var index = 0
     private var audio = AVQueuePlayer()
     var isRunning:Bool { audio.rate != 0 }
+    var loaded:Bool { audio.currentItem != nil }
     var mobileVideos = Set<String>()
     @Published var celebration = 0
     private(set) var accountID:Int?
     @Published private(set) var sleepUntil:Date?
+    @Published private(set) var sleepAfterSong = false
     private var sleepTask:Task<Void,Never>?
+    // Pause when the song that is playing ends (the queue stays ready on the next song).
+    func sleepAtEnd() {
+        sleepTimer(nil)
+        stopBlend()
+        sleepAfterSong = true
+        audio.actionAtItemEnd = .pause
+    }
     func sleepTimer(_ minutes:Int?) {
         sleepTask?.cancel()
         sleepUntil = nil
+        if sleepAfterSong {
+            sleepAfterSong = false
+            audio.actionAtItemEnd = repeatMode == 1 ? .pause : .advance
+        }
         guard let minutes else { return }
         let interval = minutes * 60
         sleepUntil = Date().addingTimeInterval(Double(interval))
@@ -119,6 +148,15 @@ import MediaPlayer
             guard let item = note.object as? AVPlayerItem else { return }
             Task { @MainActor in
                 guard let self, let finished = self.items[ObjectIdentifier(item)] else { return }
+                if self.sleepAfterSong && self.audio.currentItem === item {
+                    self.sleepAfterSong = false
+                    self.audio.actionAtItemEnd = self.repeatMode == 1 ? .pause : .advance
+                    if self.audio.items().count > 1 { self.audio.advanceToNextItem() }
+                    self.audio.pause()
+                    self.playing = false
+                    self.publish()
+                    return
+                }
                 if self.repeatMode == 1 && self.audio.currentItem === item {
                     self.start(self.queue,at:finished)
                 } else if self.repeatMode == 2 && finished == self.queue.count - 1 && self.audio.currentItem == nil {
@@ -139,7 +177,37 @@ import MediaPlayer
         rc.previousTrackCommand.addTarget { [weak self] _ in Task { @MainActor in self?.previous() }; return .success }
     }
     func resume() {
-        if audio.currentItem == nil { start(queue, at: index) } else { BrewSounds.shared.stop(); audio.play() }
+        if audio.currentItem == nil { startFromSaved() } else { BrewSounds.shared.stop(); audio.play() }
+    }
+    // Pick up where you left off: the queue, the song and the position come back (paused) after a restart.
+    private var resumeAt = 0.0
+    private func startFromSaved() {
+        let at = resumeAt
+        start(queue,at:index)
+        if at > 1 { jump = at }
+    }
+    func saveSession() {
+        guard !preview, let t = current, queue.indices.contains(index) else { return }
+        let lo = max(0,index-200), hi = min(queue.count,index+300)
+        let saved:[String:Any] = ["ids":queue[lo..<hi].map(\.id),"song":t.id,"time":seconds,
+                                  "source":source,"account":accountID ?? -1]
+        UserDefaults.standard.set(saved,forKey:"brewSession")
+    }
+    private func restoreSession() {
+        guard !preview, current == nil, queue.isEmpty,
+              let saved = UserDefaults.standard.dictionary(forKey:"brewSession"),
+              (saved["account"] as? Int) == (accountID ?? -1),
+              let ids = saved["ids"] as? [String], let song = saved["song"] as? String else { return }
+        let tracks = ids.compactMap { catalog.lookup[$0] }
+        guard let at = tracks.firstIndex(where:{ $0.id == song }) else { return }
+        queue = tracks; original = tracks; shuffled = false; index = at
+        source = saved["source"] as? String ?? "Brew"
+        let time = max(0,saved["time"] as? Double ?? 0)
+        resumeAt = time
+        duration = tracks[at].m.duration ?? 0
+        seconds = time
+        current = tracks[at]
+        publish()
     }
     func refresh(password:String? = nil) async {
         if preview { return }
@@ -165,7 +233,10 @@ import MediaPlayer
             mixes = data.playlists
             likes = Set(data.state.filter(\.liked).map(\.id))
             signedIn = true
+            restoreSession()
         } catch {
+            // Leaving the screen or letting go of a refresh cancels the request. That is not an error.
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
             let expired = (error as NSError).code == 401
             if expired { reset() }
             if password != nil || !expired { message = error.localizedDescription }
@@ -173,6 +244,8 @@ import MediaPlayer
     }
     func reset() {
         stopBlend()
+        LiveLyrics.shared.stop()
+        liveLines = []; liveSong = nil; liveFetch?.cancel()
         sleepTimer(nil); accountID = nil
         session = UUID(); changeCursor = 0; showLyrics = false; route = nil
         signedIn = false
@@ -255,14 +328,22 @@ import MediaPlayer
         shuffled = false
         reloadUpcoming()
     }
+    func clearUpcoming() {
+        guard queue.count > index+1 else { return }
+        queue = Array(queue.prefix(index+1))
+        original = queue
+        shuffled = false
+        reloadUpcoming()
+    }
     func cycleRepeat() {
         stopBlend()
         repeatMode = (repeatMode+1)%3
-        audio.actionAtItemEnd = repeatMode == 1 ? .pause : .advance
+        audio.actionAtItemEnd = repeatMode == 1 || sleepAfterSong ? .pause : .advance
     }
     func start(_ tracks:[Song], at i:Int) {
         stopBlend()
         guard tracks.indices.contains(i) else { return }
+        resumeAt = 0
         do {
             let s = AVAudioSession.sharedInstance()
             try s.setCategory(.playback)
@@ -325,7 +406,7 @@ import MediaPlayer
     func tick() {
         let active = audio.currentItem != nil && audio.rate > 0
         if playing != active { playing = active; publish() }
-        guard let item = audio.currentItem else { return }
+        guard let item = audio.currentItem else { liveUpdate(); return }
         if item.status == .failed {
             let error = item.error?.localizedDescription ?? "Couldn't play this track."
             stopBlend(); audio.removeAllItems(); message = error; return
@@ -340,6 +421,7 @@ import MediaPlayer
         let length = item.duration.seconds
         if length.isFinite && length > 0 && duration != length { duration = length; publish() }
         if jump > 0 && duration > 0 { let t = jump; jump = 0; seek(t); return }
+        liveUpdate()
         if !counted, duration > 0, heard >= min(30,duration / 2), let id = current?.id {
             counted = true
             let now = Date().timeIntervalSince1970 * 1000
@@ -352,9 +434,10 @@ import MediaPlayer
 
     // Prepare a separate muted item from the queued asset. Keep the original queue
     // untouched until playback on the new player has actually advanced.
-    @Published var crossfade = UserDefaults.standard.object(forKey:"brewFadeSeconds") as? Int ?? 2 {
+    // Off by default: the queue player hands over to the next song with no gap and no overlap.
+    @Published var crossfade = UserDefaults.standard.object(forKey:"brewCrossfade") as? Int ?? 0 {
         didSet {
-            UserDefaults.standard.set(crossfade,forKey:"brewFadeSeconds")
+            UserDefaults.standard.set(crossfade,forKey:"brewCrossfade")
             stopBlend()
         }
     }
@@ -376,8 +459,8 @@ import MediaPlayer
         guard outgoing == nil else { return }
         let remaining = duration-lyricTime
         let length = Double(crossfade)
-        guard audio.timeControlStatus == .playing, length > 0, speed == 1, repeatMode != 1, duration > max(10,length*2),
-              remaining > 0.12, remaining <= length+5, !audio.isExternalPlaybackActive,
+        guard audio.timeControlStatus == .playing, length > 0, speed == 1, repeatMode != 1, !sleepAfterSong, duration > max(10,length*2),
+              remaining > 0.12, remaining <= length+20, !audio.isExternalPlaybackActive,
               queue.indices.contains(index+1), let next = audio.items().dropFirst().first,
               items[ObjectIdentifier(next)] == index+1 else {
             if incoming != nil { stopBlend() }
@@ -393,7 +476,8 @@ import MediaPlayer
             preparedFor = next
         }
         guard remaining <= length, let candidate = incoming,
-              candidate.currentItem?.status == .readyToPlay else { return }
+              candidate.currentItem?.status == .readyToPlay,
+              candidate.rate > 0 || candidate.currentItem?.isPlaybackLikelyToKeepUp == true else { return }
         if candidate.rate == 0 {
             candidate.play()
             Task { [weak self,weak candidate] in
@@ -442,6 +526,43 @@ import MediaPlayer
             }
         }
     }
+    // Lyrics on the Lock Screen: the timed lines of the playing song, fetched once per song.
+    private func loadLiveLyrics(_ song:Song) {
+        liveFetch?.cancel()
+        liveLines = []
+        liveSong = song.id
+        guard !preview, song.hasLyrics == true else { return }
+        let id = song.id
+        liveFetch = Task { [weak self] in
+            guard let data = try? await API.call("/api/lyrics/" + id),
+                  let model = (try? JSONDecoder().decode(Lyrics.self,from:data))?.model,
+                  model.synced == true, !Task.isCancelled else { return }
+            let lines:[(start:Double,text:String)] = model.lines.compactMap { line in
+                guard let start = line.start else { return nil }
+                let text = line.text.trimmingCharacters(in:.whitespacesAndNewlines)
+                return (start:start,text:text.isEmpty ? "♪" : text)
+            }
+            guard let self, self.liveSong == id else { return }
+            self.liveLines = lines.sorted { $0.start < $1.start }
+            self.liveUpdate()
+        }
+    }
+    func liveUpdate() {
+        guard !preview, let t = current else { return }
+        // A hair early, so the new line lands on the Lock Screen as it is sung.
+        let offset = (t.m.lyricsOffset ?? 0) + UserDefaults.standard.double(forKey:"lyric-offset-"+t.id)
+        let time = seconds - offset + 0.15
+        var line = "♪", next = ""
+        if let i = liveLines.lastIndex(where:{ $0.start <= time }) {
+            line = liveLines[i].text
+            if i+1 < liveLines.count { next = liveLines[i+1].text }
+        } else if let first = liveLines.first {
+            next = first.text
+        }
+        let state = BrewLyricsAttributes.ContentState(title:t.title,artist:t.artist,line:line,next:next,
+            playing:audio.currentItem != nil && audio.rate > 0,elapsed:max(0,seconds),duration:max(0,duration),stamp:Date())
+        LiveLyrics.shared.show(state)
+    }
     func publish() {
         guard let t = current else { return }
         var info:[String:Any] = [
@@ -459,12 +580,13 @@ import MediaPlayer
         let target = max(0, duration > 0 ? min(time, duration) : time)
         seconds = target
         lastTime = target
+        if audio.currentItem == nil { resumeAt = target }
         audio.seek(to:CMTime(seconds:target,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero)
         publish()
     }
     func toggle() {
         stopBlend()
-        if audio.currentItem == nil { start(queue,at:index) }
+        if audio.currentItem == nil { startFromSaved() }
         else if audio.rate > 0 { audio.pause() } else { BrewSounds.shared.stop(); audio.play() }
         playing = audio.rate > 0; publish()
     }
