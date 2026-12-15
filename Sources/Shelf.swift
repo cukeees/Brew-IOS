@@ -19,6 +19,7 @@ struct Shelf: View {
     @State private var welcome = true
     @State private var flash:Song?
     @State private var flashID = UUID()
+    @State private var news = false
     @Environment(\.scenePhase) private var phase
     private var ambient:some View {
         BrewSky(song:detail?.tracks.first ?? p.current,playing:p.playing,celebration:p.celebration,aura:p.aura,
@@ -124,6 +125,12 @@ struct Shelf: View {
         .onChange(of:intros) { flash = nil }
         .animation(reduce ? nil : .easeOut(duration:0.16),value:detail?.id ?? tab.rawValue)
         .fullScreenCover(isPresented:$expanded,onDismiss:{ p.showLyrics = false }) { NowPlaying().environmentObject(p) }
+        .sheet(isPresented:$news) { WhatsNew() }
+        // What's new: once per version, after the welcome intro, never during a preview run or for a sample visitor
+        .onChange(of:welcome,initial:true) {
+            guard !welcome, !p.preview, !p.visitor, WhatsNew.due else { return }
+            Task { try? await Task.sleep(for:.seconds(1.2)); if !expanded { news = true } }
+        }
         .onChange(of:p.route,initial:true) { handleRoute() }
         .onAppear {
             #if DEBUG
@@ -263,6 +270,7 @@ struct Shelf: View {
 
     @ViewBuilder private var home: some View {
         OfflineBanner()
+        HandoffBanner()
         if let year = wrappedYear {
             WrappedBanner(year: year, hide: { withAnimation { hiddenYear = year } })
         }

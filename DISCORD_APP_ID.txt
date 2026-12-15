@@ -1,0 +1,2 @@
+paste your Discord Application ID on the next line (only the number), then commit:
+

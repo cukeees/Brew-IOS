@@ -20,6 +20,8 @@ struct NowPlaying: View {
     @AppStorage("brewVideo") private var video = true
     @State private var saveQueue = false
     @State private var queueTitle = ""
+    @AppStorage("brewVinyl") private var vinyl = false
+    @State private var nightstand = false
     var body:some View {
         ZStack {
             Color.roast.ignoresSafeArea()
@@ -107,6 +109,14 @@ struct NowPlaying: View {
             // The video runs edge to edge and melts into the background (no box around it).
             BrewMovie(key:key,mobile:p.mobileVideos.contains(key),offset:t.m.videoOffset ?? 0,clock:p.progress,glow:t)
                 .id(key).padding(.horizontal,-22).padding(.vertical,10)
+        } else if vinyl {
+            VinylCover(song:t,playing:p.playing).padding(.horizontal,8).padding(.vertical,14).id(t.id)
+                .transition(.opacity.combined(with:.scale(scale:0.92)))
+                .gesture(DragGesture(minimumDistance:35).onEnded { v in
+                    if v.translation.height > 75 { dismiss() }
+                    else if v.translation.width < -50 { p.next() }
+                    else if v.translation.width > 50 { p.previous() }
+                })
         } else {
                             // The cover fades out at its edges into its own glow, so it melts into the background.
                             Tilted(radius:0) { Cover(song:t,large:true,radius:0) }
@@ -206,6 +216,10 @@ struct NowPlaying: View {
                     .frame(width:44,height:44)
             }.accessibilityLabel("Sleep timer")
             Spacer()
+            Button { nightstand = true } label: { Image(systemName:"clock").frame(width:44,height:44) }
+                .accessibilityLabel("Nightstand clock")
+                .fullScreenCover(isPresented:$nightstand) { Nightstand().environmentObject(p) }
+            Spacer()
             if p.current?.video != nil {
                 Button { video.toggle(); mode = 0 } label: {
                     Image(systemName:video ? "film.fill" : "film").foregroundStyle(video ? Color.rose : Color.cream)
@@ -235,6 +249,7 @@ struct LyricView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceLyrics
     @State private var following = true
     @State private var activeLine:Int?
+    @ObservedObject private var practice = BrewPractice.shared
     @Environment(\.scenePhase) private var scene
     private func locate(_ offset:Double) {
         let time = p.lyricTime-offset
@@ -301,11 +316,30 @@ struct LyricView: View {
             .scaleEffect(current || !synced || reduceLyrics ? 1 : 0.97,anchor:.leading)
             .animation(reduceLyrics ? nil : .easeOut(duration:0.3),value:current)
         }.buttonStyle(.plain).accessibilityLabel(lines[i].text)
+        .overlay(alignment:.leading) {   // the practised lines get a pink mark
+            if practice.lines?.contains(i) == true { Capsule().fill(Color.rose).frame(width:3).padding(.vertical,6).offset(x:-9) }
+        }
+        .opacity(lines[i].backgroundVocal && !current ? 0.78 : 1)   // backing vocals: smaller and softer
         .contextMenu {
+            if synced, lines[i].start != nil {
+                Button { practise(i,i,offset:offset) } label: { Label("Practice this line",systemImage:"repeat") }
+                if lines.indices.contains(i+1) {
+                    Button { practise(i,i+1,offset:offset) } label: { Label("Practice this line and the next",systemImage:"repeat.1") }
+                }
+            }
             ShareLink(item:lines[i].text+"\n— "+song.title+" · "+song.artist) {
                 Label("Share this line",systemImage:"square.and.arrow.up")
             }
         }
+    }
+
+    // loop lines a…b: from just before line a to the start of the line after b (or the end of b's last word)
+    private func practise(_ a:Int,_ b:Int,offset:Double) {
+        guard let from = lines[a].start else { return }
+        let after = lines.indices.contains(b+1) ? lines[b+1].start : nil
+        let end = after.map { $0 - 0.05 } ?? lines[b].words?.last?.end ?? ((lines[b].start ?? from) + 5)
+        following = true
+        BrewPractice.shared.start(p,song:song.id,from:from + offset,to:end + offset,lines:a...b)
     }
 
     @ViewBuilder private func interlude(_ active:Int?,offset:Double) -> some View {
@@ -399,6 +433,8 @@ struct LyricView: View {
                 Text(status).foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
             } else {
                 lyrics(active:active,offset:offset)
+                    .overlay(alignment:.top) { PracticeBanner().padding(.top,2) }
+                    .animation(.snappy(duration:0.3),value:practice.lines)
                 timing(active)
             }
         }

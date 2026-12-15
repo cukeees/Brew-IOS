@@ -1,4 +1,4 @@
-> Start with BREW-0.8.0.md for the latest permission and rollout instructions. The notes below are historical.
+> Start with BREW-0.9.0.md (Last.fm, Charts, Discord), then BREW-0.8.0.md for permissions and rollout. The notes below are historical.
 
 > Release update, 15 December 2026. See EXTERNAL-TESTFLIGHT.md first. This copy now exports for external and internal testing. Older release instructions below describe the previous build.
 

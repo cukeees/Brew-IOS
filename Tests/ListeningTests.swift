@@ -40,6 +40,20 @@ import Foundation
         precondition(jan.total == 2 && jan.seconds == 264 && jan.days == 2 && jan.artist == "Simo")
         let year = try RecapData.calculate(data,id:1,year:2026,month:nil,lookup:catalog.lookup)
         precondition(year.total == 3)
-        print("Brew album, calendar and recap checks passed")
+        // 0.9 charts: all time counts every play (also old ones without a time stamp); ranges only stamped plays
+        let log = try JSONDecoder().decode(ChartLog.self,from:data)
+        let all = ChartsData.make(log,range:.all,lookup:catalog.lookup,versionKey:nil,main:{ _,list,_ in list[0] })
+        precondition(all.plays == 4 && all.songs.first?.song.id == "a" && all.artists.first?.name == "Simo" && all.albums.first?.plays == 4)
+        let week = ChartsData.make(log,range:.month,now:date(2,1),lookup:catalog.lookup,versionKey:nil,main:{ _,list,_ in list[0] })
+        precondition(week.plays == 2 && week.unique == 1)
+        // 0.9 search: exact first, then near ones; typos and words spread over fields are forgiven
+        let words = ["Lucid Dreams Juice WRLD","Righteous Juice WRLD","Cookie Song cookie","Beyoncé Halo","Bandit"]
+        precondition(BrewFind.rank(words,"lucid dremas") { $0 } == ["Lucid Dreams Juice WRLD"])
+        precondition(BrewFind.rank(words,"juise") { $0 }.count == 2)
+        precondition(BrewFind.rank(words,"wrld righteus") { $0 } == ["Righteous Juice WRLD"])
+        precondition(BrewFind.rank(words,"beyonce") { $0 } == ["Beyoncé Halo"])
+        precondition(BrewFind.rank(words,"bear") { $0 }.isEmpty)
+        precondition(BrewFind.rank(words,"Cookie") { $0 } == ["Cookie Song cookie"])
+        print("Brew album, calendar, recap, charts and search checks passed")
     }
 }

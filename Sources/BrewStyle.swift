@@ -133,6 +133,7 @@ struct ListeningSettings:View {
     @AppStorage("lyricPink") private var pink = false
     @AppStorage("artBackdrop") private var backdrop = true
     @AppStorage("brewGroupVersions") private var versions = true
+    @AppStorage("brewVinyl") private var vinyl = false
     @State private var confirm = false
     var body:some View {
         VStack(alignment:.leading,spacing:16) {
@@ -152,6 +153,7 @@ struct ListeningSettings:View {
             VStack(spacing:14) {
                 Toggle("Pink and latte titles",isOn:$sprinkles)
                 Toggle("Artwork background",isOn:$backdrop)
+                Toggle("Vinyl cover",isOn:$vinyl)
                 Toggle("Group versions",isOn:$versions)
                 Text("Songs that only differ by (…) or […] in the title, like (v1) or [Sessions], show as one song. Tap \u{201C}versions\u{201D} to see them all.").font(.brew(13)).foregroundStyle(Color.latte)
                 if let song = p.current ?? p.songs.first { Divider(); TrackLabel(song:song) }
@@ -168,6 +170,7 @@ struct ListeningSettings:View {
                     .text(active:true,past:false,plain:false,time:0,pink:pink,reduced:true)
                     .font(.brew(CGFloat(size),"ExtraBold"))
             }.padding().background(Color.mocha,in:RoundedRectangle(cornerRadius:16))
+            if !p.visitor { DiscordSettings() }
             RecapShortcut()
             if !p.guest { DownloadSettings() }
             BrewExtras()

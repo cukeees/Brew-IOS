@@ -50,6 +50,11 @@ struct LibraryPage:View {
         case "A–Z": return list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         case "Artist": return list.sorted { $0.subtitle.localizedStandardCompare($1.subtitle) == .orderedAscending }
         case "Release year": return list.sorted { ($0.tracks.first?.m.year ?? "") > ($1.tracks.first?.m.year ?? "") }
+        case "Oldest first": return list.sorted { a,b in   // albums without a year go last
+            let x = a.tracks.first?.m.year ?? "", y = b.tracks.first?.m.year ?? ""
+            if x.isEmpty != y.isEmpty { return !x.isEmpty }
+            return x == y ? a.name.localizedStandardCompare(b.name) == .orderedAscending : x < y
+        }
         default: return list
         }
     }
@@ -66,7 +71,7 @@ struct LibraryPage:View {
     var body:some View {
         ScrollView(.horizontal,showsIndicators:false) {
             HStack(spacing:8) {
-                ForEach(p.guest ? ["Playlists","Albums","Artists","Songs"] : ["Playlists","Albums","Artists","Songs","Downloads"],id:\.self) { name in
+                ForEach((p.guest ? ["Playlists","Albums","Artists","Songs"] : ["Playlists","Albums","Artists","Songs","Downloads"]) + (p.sample ? [] : ["Charts"]),id:\.self) { name in
                     Button(name) { category = name }.font(.brew(14)).padding(.horizontal,14).frame(height:34)
                         .foregroundStyle(category == name ? Color.ink : .latte).background(category == name ? Color.rose : .mocha,in:Capsule())
                 }
@@ -95,6 +100,8 @@ struct LibraryPage:View {
                 Button("Cancel",role:.cancel) {}
                 Button("Create") { Task { await p.createPlaylist(title) } }
             }
+        } else if category == "Charts" && !p.sample {
+            ChartsPage(detail:$detail)
         } else if category == "Downloads" && !p.guest {
             DownloadsPage()
         } else if category == "Songs" {
@@ -115,7 +122,7 @@ struct LibraryPage:View {
             if category == "Albums" {
                 Menu {
                     Picker("Album order",selection:$albumSort) {
-                        ForEach(["Recently added","A–Z","Artist","Release year"],id:\.self) { Text($0) }
+                        ForEach(["Recently added","A–Z","Artist","Release year","Oldest first"],id:\.self) { Text($0) }
                     }
                 } label: {
                     Label(albumSort,systemImage:"arrow.up.arrow.down").font(.brew(13)).foregroundStyle(Color.pale)
@@ -176,9 +183,10 @@ struct SearchPage:View {
     }
     @ViewBuilder var results:some View {
         let q = term
-        let albums = p.catalog.albums.filter { $0.name.localizedStandardContains(q) || $0.subtitle.localizedStandardContains(q) }
-        let artists = p.catalog.artists.filter { $0.name.localizedStandardContains(q) }
-        let songs = p.songs.filter { [$0.title,$0.artist,$0.m.album ?? "",$0.m.genre ?? ""].joined(separator:" ").localizedStandardContains(q) }
+        // 0.9: exact matches first, then near ones ("juise wrld", "lucid dremas", "wrld lucid": words in any field)
+        let albums = BrewFind.rank(p.catalog.albums,q) { $0.name + " " + $0.subtitle }
+        let artists = BrewFind.rank(p.catalog.artists,q) { $0.name }
+        let songs = BrewFind.rank(p.songs,q) { [$0.title,$0.artist,$0.m.album ?? "",$0.m.genre ?? ""].joined(separator:" ") }
         if !albums.isEmpty { SectionTitle(title:"Albums"); CardShelf(cards:albums,detail:$detail) }
         if !artists.isEmpty { SectionTitle(title:"Artists"); CardShelf(cards:artists,detail:$detail) }
         if !songs.isEmpty { SectionTitle(title:"Songs"); SongRows(tracks:songs,label:"Search") }

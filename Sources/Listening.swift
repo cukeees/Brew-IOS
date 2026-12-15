@@ -30,11 +30,12 @@ struct ChartLog:Decodable {
     let rows:[Entry]
     struct Entry:Decodable {
         let key:String
+        let total:Int      // every play ever counted (older plays have no time stamp)
         let times:[Double]
         init(from decoder:Decoder) throws {
             var c = try decoder.unkeyedContainer()
             key = try c.decode(String.self)
-            _ = try c.decode(Int.self)
+            total = try c.decode(Int.self)
             times = try c.decode([Double].self)
         }
     }
@@ -137,3 +138,146 @@ struct RecapData {
     }
 }
 
+
+// Charts (0.9), like Charts on desktop Brew: top 10 songs, artists and albums for a time range.
+enum ChartRange:String,CaseIterable,Identifiable {
+    case week = "7", month = "30", year, all
+    var id:String { rawValue }
+    var label:String {
+        switch self {
+        case .week: return "Last 7 days"
+        case .month: return "Last 30 days"
+        case .year: return "This year"
+        case .all: return "All time"
+        }
+    }
+    func since(_ now:Date) -> Double {
+        let cal = Calendar(identifier:.gregorian)
+        switch self {
+        case .week: return (now.timeIntervalSince1970 - 7*86400) * 1000
+        case .month: return (now.timeIntervalSince1970 - 30*86400) * 1000
+        case .year: return (cal.date(from:cal.dateComponents([.year],from:now))?.timeIntervalSince1970 ?? 0) * 1000
+        case .all: return 0
+        }
+    }
+}
+struct ChartSong:Identifiable { let id:String; let song:Song; let plays:Int; let versions:Int }
+struct ChartGroup:Identifiable { let id:String; let name:String; let detail:String; let plays:Int; let face:Song? }
+struct ChartsData {
+    var plays = 0
+    var seconds = 0.0
+    var unique = 0
+    var songs = [ChartSong]()
+    var artists = [ChartGroup]()
+    var albums = [ChartGroup]()
+    static func albumKey(_ song:Song) -> String? {
+        guard let album = song.m.album?.trimmingCharacters(in:.whitespaces), !album.isEmpty else { return nil }
+        return (album + "|" + song.leadArtist).folding(options:[.caseInsensitive,.diacriticInsensitive],locale:.current)
+    }
+    // versionKey: which songs count as one (versions grouped), nil = every file on its own.
+    // main: which version represents a group (the one picked as main, else the most played).
+    static func make(_ log:ChartLog, range:ChartRange, now:Date = Date(), lookup:[String:Song],
+                     versionKey:((Song) -> String)?, main:(String,[Song],[String:Int]) -> Song) -> Self {
+        let since = range.since(now)
+        var result = Self()
+        var counts = [String:Int](), order = [String](), members = [String:[Song]]()
+        var artists = [String:(name:String,plays:Int,face:Song?)](), albums = [String:(name:String,artist:String,plays:Int,face:Song?)]()
+        for row in log.rows {
+            guard let song = lookup[row.key] else { continue }
+            let n = range == .all ? max(row.total,row.times.count) : row.times.filter { $0 >= since }.count
+            guard n > 0 else { continue }
+            counts[song.id] = n
+            result.plays += n
+            result.seconds += Double(n) * max(0,song.m.duration ?? 0)
+            let k = versionKey?(song) ?? song.id
+            if members[k] == nil { order.append(k) }
+            members[k,default:[]].append(song)
+            let lead = song.mainArtist
+            if lead != "Unknown artist" {
+                let ak = Song.key(lead)
+                var a = artists[ak] ?? (name:lead,plays:0,face:nil)
+                a.plays += n
+                if a.face == nil && song.cover != nil { a.face = song }
+                artists[ak] = a
+            }
+            if let bk = albumKey(song), let name = song.m.album {
+                var b = albums[bk] ?? (name:name,artist:song.leadArtist,plays:0,face:nil)
+                b.plays += n
+                if b.face == nil && song.cover != nil { b.face = song }
+                albums[bk] = b
+            }
+        }
+        result.unique = order.count
+        result.songs = order.compactMap { k -> ChartSong? in
+            guard let list = members[k], !list.isEmpty else { return nil }
+            let total = list.reduce(0) { $0 + counts[$1.id,default:0] }
+            return ChartSong(id:k,song:main(k,list,counts),plays:total,versions:list.count)
+        }.sorted { $0.plays == $1.plays ? $0.song.title < $1.song.title : $0.plays > $1.plays }.prefix(10).map { $0 }
+        result.artists = artists.map { ChartGroup(id:"artist:"+$0.key,name:$0.value.name,detail:"",plays:$0.value.plays,face:$0.value.face) }
+            .sorted { $0.plays == $1.plays ? $0.name < $1.name : $0.plays > $1.plays }.prefix(10).map { $0 }
+        result.albums = albums.map { ChartGroup(id:"album:"+$0.key,name:$0.value.name,detail:$0.value.artist,plays:$0.value.plays,face:$0.value.face) }
+            .sorted { $0.plays == $1.plays ? $0.name < $1.name : $0.plays > $1.plays }.prefix(10).map { $0 }
+        return result
+    }
+}
+
+// Search that forgives (0.9): every word of the search somewhere in the text, exactly or with one typo
+// (a wrong, missing, extra or swapped letter; two in words of 8+ letters). Exact matches are listed first.
+enum BrewFind {
+    static func fold(_ s:String) -> String {
+        s.folding(options:[.caseInsensitive,.diacriticInsensitive],locale:nil).lowercased()
+    }
+    static func words(_ s:String) -> [String] {
+        fold(s).split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
+    static func rank<T>(_ items:[T],_ query:String,_ text:(T) -> String) -> [T] {
+        let q = query.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !q.isEmpty else { return [] }
+        var exact = [T](), near = [T]()
+        let parts = words(q)
+        for item in items {
+            let t = text(item)
+            if t.localizedStandardContains(q) { exact.append(item) }
+            else if !parts.isEmpty && matches(t,parts) { near.append(item) }
+        }
+        return exact + near
+    }
+    static func matches(_ text:String,_ parts:[String]) -> Bool {
+        let hay = words(text)
+        let squeezed = hay.joined()
+        return parts.allSatisfy { w in
+            squeezed.contains(w) || (w.count >= 4 && (hay.contains { near(Array($0),Array(w)) || ($0.count > w.count && near(Array($0.prefix(w.count)),Array(w))) } || slide(Array(squeezed),Array(w))))
+        }
+    }
+    // the typo check inside text without spaces ("juicewrld" for "wrdl")
+    private static func slide(_ hay:[Character],_ w:[Character]) -> Bool {
+        let limit = w.count >= 8 ? 2 : 1
+        guard hay.count >= w.count - limit else { return false }
+        for i in 0..<hay.count {
+            if hay[i] != w[0] && (i+1 >= hay.count || hay[i+1] != w[1]) && hay[i] != w[1] { continue }
+            for len in (w.count - limit)...(w.count + limit) where len > 0 && i + len <= hay.count {
+                if near(Array(hay[i..<(i+len)]),w) { return true }
+            }
+        }
+        return false
+    }
+    static func near(_ a:[Character],_ b:[Character]) -> Bool {
+        if a == b { return true }
+        let limit = b.count >= 8 ? 2 : b.count >= 4 ? 1 : 0
+        guard limit > 0, abs(a.count - b.count) <= limit else { return false }
+        var before = [Int](), prev = Array(0...b.count)
+        for i in 1...max(1,a.count) where a.count > 0 {
+            var cur = [i] + Array(repeating:0,count:b.count)
+            var best = i
+            for j in 1...b.count {
+                var v = min(prev[j] + 1, cur[j-1] + 1, prev[j-1] + (a[i-1] == b[j-1] ? 0 : 1))
+                if i > 1 && j > 1 && a[i-1] == b[j-2] && a[i-2] == b[j-1] && !before.isEmpty { v = min(v, before[j-2] + 1) }
+                cur[j] = v
+                best = min(best,v)
+            }
+            if best > limit { return false }
+            before = prev; prev = cur
+        }
+        return prev[b.count] <= limit
+    }
+}

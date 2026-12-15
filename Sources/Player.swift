@@ -12,6 +12,8 @@ import MediaPlayer
     @Published var guest = false
     @Published var sample = false
     @Published var visitor = false
+    // The owner's account: Last.fm scrobbling (the website holds the owner's Last.fm login).
+    @Published private(set) var owner = false
     @Published var recent = [String:Double]()
     @Published var plays = [String:Int]()
     @Published var likedAt = [String:Double]()
@@ -87,6 +89,7 @@ import MediaPlayer
     @Published var queue = [Song]()
     @Published var index = 0
     private var audio = AVQueuePlayer()
+    var rate:Float { audio.rate }
     var isRunning:Bool { audio.rate != 0 }
     var loaded:Bool { audio.currentItem != nil }
     // Which way the player cover slides on a song change: +1 forward, -1 back.
@@ -277,7 +280,7 @@ import MediaPlayer
             Downloads.shared.offline = false
             install(data)
             restoreSession()
-            Task { await self.sendSavedPlays() }
+            Task { await self.sendSavedPlays(); await BrewSocial.shared.flushScrobbles(owner:self.owner) }
         } catch {
             // Leaving the screen or letting go of a refresh cancels the request. That is not an error.
             if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
@@ -307,6 +310,7 @@ import MediaPlayer
             guest = data.me?.kind == "biscuit"
             sample = data.me?.sample == true
             visitor = data.me?.visit == true
+            owner = data.me?.kind == "owner"
             var dates = [String:Double](), counts = [String:Int](), hearts = [String:Double]()
             for state in data.state {
                 if state.last > 0 { dates[state.id] = state.last }
@@ -349,7 +353,8 @@ import MediaPlayer
         }
     }
     func reset() {
-        sample = false; visitor = false; guest = false; artistArt = [:]
+        BrewSocial.shared.signedOut()
+        sample = false; visitor = false; guest = false; owner = false; artistArt = [:]
         try? FileManager.default.removeItem(at:Downloads.libraryFile)
         WidgetBridge.shared.clear()
         UserDefaults.standard.removeObject(forKey:"brewSession")
@@ -526,7 +531,7 @@ import MediaPlayer
     func tick() {
         let active = audio.currentItem != nil && audio.rate > 0
         if playing != active { playing = active; publish() }
-        guard let item = audio.currentItem else { liveUpdate(); return }
+        guard let item = audio.currentItem else { liveUpdate(); BrewSocial.shared.observe(self,heard:nil); return }
         if item.status == .failed {
             let error = item.error?.localizedDescription ?? "Couldn't play this track."
             stopBlend(); audio.removeAllItems(); message = error; return
@@ -557,6 +562,7 @@ import MediaPlayer
                 }
             }
         }
+        BrewSocial.shared.observe(self,heard:heard)
         if active { prepareBlend() }
         else if outgoing != nil || incoming != nil { stopBlend() }
     }
@@ -728,6 +734,7 @@ import MediaPlayer
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         if let album = t.m.album { info[MPMediaItemPropertyAlbumTitle] = album }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        BrewSocial.shared.observe(self,heard:nil)
     }
     func seek(_ time:Double) {
         stopBlend()
