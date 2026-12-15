@@ -1,6 +1,14 @@
-# Brew Native 0.7.0 · Windows to iPhone
+# Brew Native 0.7.1 · Windows to iPhone
 
-**Start with BREW-IOS-0.7.0.md** (next to this file): what changed, the one-time Apple setup for the Home Screen widgets (part 4), how to give Brew to friends and keep TestFlight running, and a test checklist. BREW-IOS-0.6.0.md covers the earlier versions.
+**Start with BREW-IOS-0.7.1.md** (next to this file): what changed, the one-time Apple setup for the Home Screen widgets (part 4), how to give Brew to friends and keep TestFlight running, and a test checklist. BREW-IOS-0.6.0.md covers the earlier versions.
+
+## What's new in 0.7.1
+
+- Song versions are grouped like on the web ("2 VERSIONS ⌄"), with Make this the main version.
+- Artist pages: albums first, then Popular (top 10, Show all), then Appears on.
+- The full-screen cover and video fade into the background (no boxes); the video runs edge to edge.
+- The seek bar follows your finger smoothly and doesn't snap back.
+- A calmer cover: no bass pulse, a gentle tilt (can be turned off). The drop predictor is removed.
 
 ## What's new in 0.7.0
 
@@ -11,7 +19,7 @@
 - Offline downloads (songs, covers, lyrics, bass maps), an offline mode, and plays counted later.
 - Home Screen widgets: Now brewing (play/pause, next) and Recently played.
 - New app icon: the music bear.
-- Haptics, Feel the beat, drop bursts, a cover that pulses with the bass and tilts with the phone, and skip slides.
+- Haptics, Feel the beat, a cover that tilts with the phone, and skip slides.
 
 ## What's new in 0.6.0
 

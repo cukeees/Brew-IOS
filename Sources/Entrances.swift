@@ -129,6 +129,7 @@ struct BrewExtras:View {
     @AppStorage("songAura") var aura = true
     @AppStorage("brewHaptics") var haptics = true
     @AppStorage("brewBeat") var beat = true
+    @AppStorage("brewTilt") var tilt = true
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
             Text("Lock Screen").font(.brew(20,"ExtraBold"))
@@ -146,7 +147,8 @@ struct BrewExtras:View {
                 Text("Off: each song starts the moment the last one ends, with no gap. On: the next song fades in over the end of this one (uses more data).").font(.brew(13)).foregroundStyle(Color.latte)
                 Toggle("Haptics",isOn:$haptics)
                 Toggle("Feel the beat",isOn:$beat)
-                Text("Haptics are the little taps you feel from the phone. Feel the beat knocks along with the kick drum while the player is open (songs with a bass map from Brew on your PC).").font(.brew(13)).foregroundStyle(Color.latte)
+                Toggle("Tilt the cover",isOn:$tilt)
+                Text("Haptics are the little taps you feel from the phone. Feel the beat knocks along with the kick drum while the player is open (songs with a bass map from Brew on your PC). Tilt the cover makes the player cover lean gently when you tilt the phone.").font(.brew(13)).foregroundStyle(Color.latte)
                 Toggle("Interface sounds",isOn:$sounds)
                 Text("Soft taps and chimes while music is paused.").font(.brew(13)).foregroundStyle(Color.latte)
                 Toggle("Opening animations",isOn:$intros)

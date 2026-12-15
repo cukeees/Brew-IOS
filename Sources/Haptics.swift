@@ -1,13 +1,12 @@
 import UIKit
 
 // "Real haptics" (0.7): the little taps you feel from the iPhone's vibration motor (the Taptic Engine).
-// Light ones for buttons, a firm knock when a song drops, and "Feel the beat" on the player.
+// Light ones for buttons and "Feel the beat" on the player.
 // They only play while Brew is on screen, and Settings → Sounds & motion → Haptics turns them off.
 @MainActor enum Haptics {
     private static let soft = UIImpactFeedbackGenerator(style:.soft)
     private static let light = UIImpactFeedbackGenerator(style:.light)
     private static let medium = UIImpactFeedbackGenerator(style:.medium)
-    private static let heavy = UIImpactFeedbackGenerator(style:.heavy)
     private static let rigid = UIImpactFeedbackGenerator(style:.rigid)
     private static let picker = UISelectionFeedbackGenerator()
     private static let notice = UINotificationFeedbackGenerator()
@@ -25,15 +24,6 @@ import UIKit
     static func beat(_ level:Double) {
         guard on else { return }
         rigid.impactOccurred(intensity:CGFloat(max(0.35,min(1,level))))
-    }
-    // The drop: a heavy knock, then a softer echo.
-    static func drop() {
-        guard on else { return }
-        heavy.impactOccurred(intensity:1)
-        Task { @MainActor in
-            try? await Task.sleep(for:.milliseconds(110))
-            heavy.impactOccurred(intensity:0.6)
-        }
     }
     static func prepare() { guard on else { return }; rigid.prepare(); light.prepare() }
 }

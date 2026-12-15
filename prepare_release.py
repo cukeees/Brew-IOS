@@ -29,7 +29,7 @@ def groups(project, rights, path, name):
     block = "    entitlements:\n      path: " + path + "\n      properties:\n        com.apple.security.application-groups: [" + GROUP + "]\n"
     if project.count(block) != 1:
         raise ValueError("Missing App Group block for " + name)
-    print(f"::warning::The {name} profile has no App Group {GROUP}. Building without it: the music widgets will show 'Open Brew'. See BREW-IOS-0.7.0.md, part 4.")
+    print(f"::warning::The {name} profile has no App Group {GROUP}. Building without it: the music widgets will show 'Open Brew'. See BREW-IOS-0.7.1.md, part 4.")
     return project.replace(block, "")
 
 def prepare(root,with_widgets):

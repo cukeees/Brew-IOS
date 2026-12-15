@@ -84,6 +84,30 @@ struct Song: Identifiable, Decodable {
     }
     var art: URL? { cover.map { API.root.appendingPathComponent("m/c/" + $0 + ".t") } }
 }
+// Versions (0.7.1), like the web: "Burner (v1.2)" and "Burner [Sonic Master]" by the same main artist are one song.
+extension Song {
+    static func baseTitle(_ value:String) -> String {
+        var b = value.replacingOccurrences(of:#"\s*[\(\[][^\)\]]*[\)\]]"#,with:"",options:.regularExpression)
+        b = b.replacingOccurrences(of:#"\s{2,}"#,with:" ",options:.regularExpression)
+        b = b.replacingOccurrences(of:#"[\s\-–—:|]+$"#,with:"",options:.regularExpression).trimmingCharacters(in:.whitespaces)
+        return b.isEmpty ? value.trimmingCharacters(in:.whitespaces) : b
+    }
+    // What tells this version apart: "(v1.2)", "[Sonic Master]", or "Original".
+    var versionLabel:String {
+        guard let regex = try? NSRegularExpression(pattern:#"[\(\[][^\)\]]*[\)\]]"#) else { return "Original" }
+        let text = title as NSString
+        let parts = regex.matches(in:title,range:NSRange(location:0,length:text.length)).map { text.substring(with:$0.range) }
+        return parts.isEmpty ? "Original" : parts.joined(separator:" ")
+    }
+    var versionKey:String { Song.key(Song.baseTitle(title)) + "|" + Song.key(leadArtist) }
+}
+// One row in a song list: the main version plus all its versions in the library (this list's first).
+struct VersionGroup {
+    let key:String
+    let main:Song
+    let members:[Song]
+}
+
 struct Mix: Decodable, Identifiable { let id, name: String; let ids: [String] }
 // Pictures chosen on the web: ["juicewrld", {"avatarId": "…"}] for artists, "album:<album>|<artist>" for albums.
 struct ArtistArt: Decodable {
@@ -180,10 +204,15 @@ struct Catalog {
     var albums = [CollectionCard]()
     var artists = [CollectionCard]()
     var picks = [String]()
+    var versionKeys = [String:String]()
+    var versions = [String:[Song]]()
     init(_ songs: [Song] = [], art: [String:String] = [:]) {
         var counts = [String:Int]()
         for t in songs {
             lookup[t.id] = t
+            let vk = t.versionKey
+            versionKeys[t.id] = vk
+            versions[vk, default:[]].append(t)
             for key in [t.artist, t.m.genre ?? ""] where !key.isEmpty && key.count <= 32 && key != "Unknown artist" {
                 counts[key, default: 0] += 1
             }
@@ -248,5 +277,29 @@ extension CollectionCard {
         let total = times.reduce(0,+)
         if times.count == tracks.count && total >= 60 && total < 1e9 { parts.append("\(Int(total/60)) min") }
         return parts.joined(separator:" · ")
+    }
+}
+
+extension Catalog {
+    // Collapses a list into one row per song (like the web's groupList). The main row is the version you
+    // picked as main, else the most played one in this list, else the oldest.
+    func grouped(_ tracks:[Song], plays:[String:Int], main pref:[String:String]) -> [VersionGroup] {
+        var order = [String](), here = [String:[Song]]()
+        for t in tracks {
+            let k = versionKeys[t.id] ?? t.versionKey
+            if here[k] == nil { order.append(k) }
+            if !(here[k] ?? []).contains(where:{ $0.id == t.id }) { here[k, default:[]].append(t) }
+        }
+        return order.compactMap { k -> VersionGroup? in
+            guard let list = here[k], let first = list.first else { return nil }
+            let main = list.first { $0.id == pref[k] } ?? list.min { a,b in
+                let pa = plays[a.id] ?? 0, pb = plays[b.id] ?? 0
+                if pa != pb { return pa > pb }
+                return (a.addedAt ?? 0) < (b.addedAt ?? 0)
+            } ?? first
+            let inList = Set(list.map(\.id))
+            let others = list.filter { $0.id != main.id } + (versions[k] ?? []).filter { !inList.contains($0.id) }
+            return VersionGroup(key:k, main:main, members:[main] + others)
+        }
     }
 }

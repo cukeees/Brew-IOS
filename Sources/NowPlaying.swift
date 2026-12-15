@@ -6,7 +6,6 @@ struct NowPlaying: View {
     @AppStorage("artBackdrop") private var backdrop = true
     @AppStorage("songAura") private var auraOn = true
     @AppStorage("brewBeat") private var feelBeat = true
-    @State private var punch = false
     @Environment(\.accessibilityReduceMotion) private var reduce
     @GestureState private var pull:CGFloat = 0
     private var pullDown:some Gesture {
@@ -59,16 +58,7 @@ struct NowPlaying: View {
                 }.padding(.horizontal,22).padding(.bottom,8)
             }
         }.buttonStyle(.plain).foregroundStyle(Color.cream)
-            .overlay { DropBurst(trigger:p.dropCount,tint:p.aura?.color ?? .rose) }
             .offset(y:reduce ? 0 : pull)
-            // The drop: the cover punches out, then settles.
-            .onChange(of:p.dropCount) {
-                withAnimation(.spring(response:0.18,dampingFraction:0.5)) { punch = true }
-                Task { @MainActor in
-                    try? await Task.sleep(for:.milliseconds(200))
-                    withAnimation(.spring(response:0.5,dampingFraction:0.6)) { punch = false }
-                }
-            }
             // Feel the beat: a small knock from the phone on every kick drum while the player is open.
             .task(id:"\(p.current?.id ?? "")|\(p.playing)|\(p.beatReady)|\(feelBeat)") {
                 guard feelBeat, p.playing, p.beatReady else { return }
@@ -114,13 +104,16 @@ struct NowPlaying: View {
     }
     @ViewBuilder private func media(_ t:Song) -> some View {
         if video, let key = t.video, !key.isEmpty {
-            BrewMovie(key:key,mobile:p.mobileVideos.contains(key),offset:t.m.videoOffset ?? 0,clock:p.progress)
-                .id(key).padding(.vertical,10)
+            // The video runs edge to edge and melts into the background (no box around it).
+            BrewMovie(key:key,mobile:p.mobileVideos.contains(key),offset:t.m.videoOffset ?? 0,clock:p.progress,glow:t)
+                .id(key).padding(.horizontal,-22).padding(.vertical,10)
         } else {
-                            Tilted { Cover(song:t,large:true,radius:10) }.id(t.id)
-                                .modifier(BeatPulse())
-                                .scaleEffect(punch && !reduce ? 1.09 : 1)
-                                .shadow(color:.black.opacity(0.45),radius:25,y:20)
+                            // The cover fades out at its edges into its own glow, so it melts into the background.
+                            Tilted(radius:0) { Cover(song:t,large:true,radius:0) }
+                                .modifier(SoftEdges(feather:24))
+                                .background { AmbientGlow(song:t) }
+                                .id(t.id)
+                                .padding(.horizontal,-12)
                                 .scaleEffect(p.playing || reduce ? 1 : 0.94)
                                 .animation(reduce ? nil : .snappy(duration:0.33),value:p.playing)
                                 // Next slides in from the right, previous from the left.

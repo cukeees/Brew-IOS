@@ -73,19 +73,27 @@ struct TrackLabel: View {
             Cover(song:song).frame(width:48,height:48)
             VStack(alignment:.leading,spacing:3) {
                 SongTitle(song:song,active:active).font(.brew(15))
-                HStack(spacing:4) {
-                    if song.hasLyrics == true || song.video != nil {
-                        Text(song.video != nil ? "VIDEO" : "LYRICS")
-                            .font(.brew(9,"ExtraBold")).foregroundStyle(Color.pale)
-                            .padding(.horizontal,4).padding(.vertical,2).background(Color.rose.opacity(0.14),in:RoundedRectangle(cornerRadius:3))
-                            .fixedSize()
-                    }
-                    DownloadMark(id:song.id)
-                    Text(detail ?? song.artist).font(.brew(13,"Regular")).foregroundStyle(Color.faded)
-                }
+                TrackTags(song:song,detail:detail)
             }.lineLimit(1)
             Spacer(minLength:0)
         }.contentShape(Rectangle())
+    }
+}
+// The second line of a song row: LYRICS/VIDEO, downloaded, and the artist (or other detail).
+struct TrackTags: View {
+    let song: Song
+    let detail: String?
+    var body: some View {
+        HStack(spacing:4) {
+            if song.hasLyrics == true || song.video != nil {
+                Text(song.video != nil ? "VIDEO" : "LYRICS")
+                    .font(.brew(9,"ExtraBold")).foregroundStyle(Color.pale)
+                    .padding(.horizontal,4).padding(.vertical,2).background(Color.rose.opacity(0.14),in:RoundedRectangle(cornerRadius:3))
+                    .fixedSize()
+            }
+            DownloadMark(id:song.id)
+            Text(detail ?? song.artist).font(.brew(13,"Regular")).foregroundStyle(Color.faded)
+        }
     }
 }
 
@@ -117,6 +125,9 @@ struct SongMenu: View {
                 Button("Download",systemImage:"arrow.down.circle") { Downloads.shared.download([song]) }
             }
             Button(p.likes.contains(song.id) ? "Unlike" : "Like",systemImage:"heart") { Task { await p.like(song) } }
+            if p.groupsVersions && p.versions(of:song).count > 1 && !p.isMain(song) {
+                Button("Make this the main version",systemImage:"checkmark.circle") { p.makeMain(song) }
+            }
         } label: { Glyph("more").frame(width:44,height:44).contentShape(Rectangle()) }.accessibilityLabel("More for "+song.title)
     }
 }
@@ -127,29 +138,124 @@ struct SongRows: View {
     let label:String
     var entrance = false
     var numbered = false
+    // Long lists (an artist's songs) show this many first, with "Show all".
+    var limit:Int? = nil
+    @AppStorage("brewGroupVersions") private var grouping = true
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var open = Set<String>()
+    @State private var all = false
     var body: some View {
+        // Versions of a song share one row, like the web: "2 VERSIONS ⌄" opens them.
+        let groups = grouping ? p.catalog.grouped(tracks,plays:p.plays,main:p.mainVersions)
+                              : tracks.map { VersionGroup(key:$0.id,main:$0,members:[$0]) }
+        let mains = groups.map(\.main)
+        let cut = limit.map { !all && groups.count > $0 + 2 } ?? false
+        let shown = cut ? Array(groups.prefix(limit ?? groups.count)) : groups
         LazyVStack(spacing:0) {
-            ForEach(tracks.indices,id:\.self) { i in
-                let t = tracks[i]
-                // Only light up the playing song in the list it is playing from (a playlist, not also its album).
-                let here = p.current?.id == t.id && p.source == label
-                HStack(spacing:4) {
-                    Button {
-                        guard !p.justSwiped else { return }
-                        p.begin(tracks,at:i,from:label)
-                    } label: {
-                        TrackLabel(song:t,active:here)
+            ForEach(Array(shown.enumerated()),id:\.offset) { i,g in
+                row(g,at:i,mains:mains)
+                if open.contains(g.key) {
+                    ForEach(g.members,id:\.id) { v in
+                        versionRow(v,group:g,at:i,mains:mains)
+                            .transition(.opacity.combined(with:.move(edge:.top)))
                     }
-                    if here { Meter(playing:p.playing) }
-                    if p.likes.contains(t.id) { Glyph("heartFill",15).foregroundStyle(Color.rose) }
-                    SongMenu(song:t).foregroundStyle(Color.faded)
-                }.frame(minHeight:62).padding(.leading,6)
-                .background { if here { RoundedRectangle(cornerRadius:7).fill(Color.rose.opacity(0.12)) } }
-                .overlay(alignment:.leading) { if here { Capsule().fill(Color.rose).frame(width:2,height:46) } }
-                .modifier(SwipeToQueue(song:t))
-                .modifier(Rise(index:entrance ? i : 99))
+                }
+            }
+            if cut {
+                Button { withAnimation(reduce ? nil : .easeOut(duration:0.25)) { all = true } } label: {
+                    Text("Show all \(groups.count) songs").font(.brew(14,"ExtraBold"))
+                        .padding(.horizontal,18).padding(.vertical,10).background(Color.rose.opacity(0.14),in:Capsule())
+                }.padding(.top,10)
             }
         }
+    }
+    private func play(_ list:[Song],_ i:Int) {
+        guard !p.justSwiped else { return }
+        p.begin(list,at:i,from:label)
+    }
+    private func flip(_ key:String) {
+        guard !p.justSwiped else { return }
+        Haptics.tick()
+        withAnimation(reduce ? nil : .snappy(duration:0.26)) {
+            if open.contains(key) { open.remove(key) } else { open.insert(key) }
+        }
+    }
+    @ViewBuilder private func row(_ g:VersionGroup,at i:Int,mains:[Song]) -> some View {
+        let t = g.main
+        let opened = open.contains(g.key)
+        // Only light up the playing song in the list it is playing from (a playlist, not also its album).
+        // A closed group lights up when any of its versions plays.
+        let here = p.source == label && (p.current?.id == t.id || (!opened && g.members.contains { $0.id == p.current?.id }))
+        HStack(spacing:4) {
+            if g.members.count > 1 {
+                // Separate buttons side by side: the versions pill opens the group, the rest plays the song.
+                HStack(spacing:12) {
+                    Button { play(mains,i) } label: { Cover(song:t).frame(width:48,height:48) }
+                    VStack(alignment:.leading,spacing:3) {
+                        Button { play(mains,i) } label: {
+                            SongTitle(song:t,active:here).font(.brew(15)).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+                        }
+                        HStack(spacing:5) {
+                            Button { flip(g.key) } label: {
+                                HStack(spacing:3) {
+                                    Text("\(g.members.count) VERSIONS").font(.brew(9,"ExtraBold"))
+                                    Image(systemName:"chevron.down").font(.system(size:8,weight:.heavy))
+                                        .rotationEffect(.degrees(opened ? 180 : 0))
+                                }
+                                .foregroundStyle(opened ? Color.ink : Color.pale)
+                                .padding(.horizontal,6).padding(.vertical,3)
+                                .background(opened ? Color.rose : Color.rose.opacity(0.16),in:Capsule())
+                                .padding(.vertical,8).contentShape(Rectangle()).padding(.vertical,-8)
+                                .fixedSize()
+                            }.accessibilityLabel(opened ? "Hide versions" : "Show \(g.members.count) versions")
+                            Button { play(mains,i) } label: {
+                                TrackTags(song:t,detail:nil).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+                            }
+                        }
+                    }.lineLimit(1)
+                }
+            } else {
+                Button { play(mains,i) } label: { TrackLabel(song:t,active:here) }
+            }
+            if here { Meter(playing:p.playing) }
+            if p.likes.contains(t.id) { Glyph("heartFill",15).foregroundStyle(Color.rose) }
+            SongMenu(song:t).foregroundStyle(Color.faded)
+        }.frame(minHeight:62).padding(.leading,6)
+        .background { if here { RoundedRectangle(cornerRadius:7).fill(Color.rose.opacity(0.12)) } }
+        .overlay(alignment:.leading) { if here { Capsule().fill(Color.rose).frame(width:2,height:46) } }
+        .modifier(SwipeToQueue(song:t))
+        .modifier(Rise(index:entrance ? i : 99))
+    }
+    // An opened version: "(v1.2)" big, then MAIN and the full title, on a thin line under the cover.
+    @ViewBuilder private func versionRow(_ v:Song,group g:VersionGroup,at i:Int,mains:[Song]) -> some View {
+        let here = p.source == label && p.current?.id == v.id
+        HStack(spacing:4) {
+            Button {
+                var list = mains
+                if list.indices.contains(i) { list[i] = v }
+                play(list,i)
+            } label: {
+                HStack(spacing:12) {
+                    Capsule().fill(Color.rose.opacity(0.4)).frame(width:2).frame(maxHeight:.infinity).frame(width:48)
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(v.versionLabel).font(.brew(15,"Bold")).foregroundStyle(here ? Color.rose : Color.cream)
+                        HStack(spacing:4) {
+                            if v.id == g.main.id {
+                                Text("MAIN").font(.brew(9,"ExtraBold")).foregroundStyle(Color.ink)
+                                    .padding(.horizontal,5).padding(.vertical,2).background(Color.rose,in:RoundedRectangle(cornerRadius:3)).fixedSize()
+                            }
+                            TrackTags(song:v,detail:v.title)
+                        }
+                    }.lineLimit(1)
+                    Spacer(minLength:0)
+                }.contentShape(Rectangle())
+            }
+            if here { Meter(playing:p.playing) }
+            if p.likes.contains(v.id) { Glyph("heartFill",15).foregroundStyle(Color.rose) }
+            SongMenu(song:v).foregroundStyle(Color.faded)
+        }.frame(minHeight:52).padding(.leading,6)
+        .background { RoundedRectangle(cornerRadius:7).fill(Color.rose.opacity(here ? 0.12 : 0.04)) }
+        .modifier(SwipeToQueue(song:v))
     }
 }
 // Sideways swipes on song rows (0.7). On iOS 18+ a UIKit pan recognizer decides in the first few points

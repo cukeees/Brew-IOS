@@ -90,6 +90,8 @@ private final class SkyClock {
     let start = Date()
     var last:Date?
     var drift:CGFloat = 0
+    // The bass push, eased so the sky speeds up and slows down smoothly instead of jerking.
+    var push:CGFloat = 0
     func advance(to now:Date,speed:CGFloat) {
         let dt = min(0.1,max(0,now.timeIntervalSince(last ?? now)))
         last = now
@@ -137,8 +139,9 @@ struct BrewSky:View {
                 TimelineView(.animation(minimumInterval:low ? 1.0/15 : 1.0/30,paused:!running)) { timeline in
                     Canvas { ctx,size in
                         // The bass of the song pushes the sky along (when Brew has the song's bass map).
-                        let beat = playing ? (level?() ?? 0) : 0
-                        clock.advance(to:timeline.date,speed:(playing ? 15 + CGFloat(beat)*24 : 7) * (tint?.pace ?? 1))
+                        let beat = CGFloat(playing ? (level?() ?? 0) : 0)
+                        clock.push += (beat - clock.push) * 0.05
+                        clock.advance(to:timeline.date,speed:(playing ? 15 + clock.push*16 : 7) * (tint?.pace ?? 1))
                         paint(&ctx,size,now:timeline.date)
                     }
                 }
@@ -307,85 +310,5 @@ struct HeartPop:View {
             }
         }.allowsHitTesting(false).accessibilityHidden(true)
         .onAppear { withAnimation(.easeOut(duration:0.62)) { spread = true } }
-    }
-}
-
-// The drop (0.7): when a song drops, a pink flash, two shockwave rings and a burst of cookies and
-// sprinkles fly out over the screen (with a firm knock from the phone). Like the web player.
-struct DropBurst:View {
-    let trigger:Int
-    var tint:Color = .rose
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var start:Date?
-    var body:some View {
-        Group {
-            if let start {
-                TimelineView(.animation) { timeline in
-                    Canvas { ctx,size in draw(&ctx,size,age:timeline.date.timeIntervalSince(start)) }
-                }.ignoresSafeArea()
-            }
-        }
-        .allowsHitTesting(false).accessibilityHidden(true)
-        .onChange(of:trigger) {
-            guard !reduce else { return }
-            let mine = Date()
-            start = mine
-            Task { @MainActor in
-                try? await Task.sleep(for:.milliseconds(1700))
-                if start == mine { start = nil }
-            }
-        }
-    }
-    private func draw(_ ctx:inout GraphicsContext,_ size:CGSize,age:Double) {
-        let t = CGFloat(max(0,age))
-        let cx = size.width/2, cy = size.height*0.42
-        if t < 0.45 {
-            var c = ctx
-            c.opacity = Double(0.34 * (1 - t/0.45))
-            c.fill(Path(CGRect(origin:.zero,size:size)),
-                   with:.radialGradient(Gradient(colors:[tint,tint.opacity(0)]),center:CGPoint(x:cx,y:cy),
-                                        startRadius:0,endRadius:max(size.width,size.height)*0.8))
-        }
-        for k in 0..<2 {
-            let rt = t - CGFloat(k)*0.12
-            guard rt > 0, rt < 0.8 else { continue }
-            var c = ctx
-            c.opacity = Double(0.7 * (1 - rt/0.8))
-            let r = 30 + rt*size.height*0.9
-            c.stroke(Path(ellipseIn:CGRect(x:cx-r,y:cy-r,width:r*2,height:r*2)),
-                     with:.color(k == 0 ? Color.pale : tint),lineWidth:6*(1-rt/0.8)+1)
-        }
-        for i in 0..<30 {
-            let angle = Double(i) * 2.399
-            let speed = CGFloat(340 + (i*53)%260)
-            let x = cx + CGFloat(cos(angle)) * speed * t
-            let y = cy + CGFloat(sin(angle)) * speed * t + 520 * t * t
-            var c = ctx
-            c.opacity = Double(max(0,1 - t/1.6))
-            c.translateBy(x:x,y:y)
-            c.rotate(by:.radians(angle + Double(t)*6))
-            if i%3 == 0 {
-                let s = 0.8 + CGFloat(i%4)*0.2
-                c.scaleBy(x:s,y:s)
-                cookie(&c)
-            } else {
-                c.fill(Path(roundedRect:CGRect(x:-2,y:-4,width:4,height:8),cornerRadius:2),with:.color(i%2 == 0 ? tint : Color.cream))
-            }
-        }
-    }
-}
-
-// The cover gently pumps with the bass of the song (when Brew has its bass map).
-struct BeatPulse:ViewModifier {
-    @EnvironmentObject private var p:Player
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @ViewBuilder func body(content:Content) -> some View {
-        if reduce || !p.beatReady {
-            content
-        } else {
-            TimelineView(.animation(minimumInterval:1.0/30,paused:!p.playing)) { _ in
-                content.scaleEffect(1 + CGFloat(max(0,p.bass(at:p.lyricTime) - 0.35)) * 0.07)
-            }
-        }
     }
 }

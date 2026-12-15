@@ -49,6 +49,8 @@ struct BrewMovie:View {
     let mobile:Bool
     let offset:Double
     @ObservedObject var clock:PlaybackProgress
+    // The song whose cover glows softly around the video (the full-screen player).
+    var glow:Song? = nil
     @EnvironmentObject var p:Player
     @Environment(\.scenePhase) private var phase
     @State private var movieAspect: CGFloat = 16.0 / 9.0
@@ -63,7 +65,8 @@ struct BrewMovie:View {
             Color.clear
             VideoLayer(player:film)
                 .aspectRatio(movieAspect, contentMode:.fit)
-                .clipShape(RoundedRectangle(cornerRadius:14))
+                .modifier(SoftEdges(feather:26))
+                .background { if let glow { AmbientGlow(song:glow) } }
                 .opacity(visible ? 1 : 0)
             if !visible {
                 if failed { Text("Video unavailable · audio continues").font(.brew(14)) }
@@ -71,7 +74,7 @@ struct BrewMovie:View {
                 else if let item = film.currentItem, item.duration.seconds.isFinite && clock.time-offset >= item.duration.seconds { Text("Video ended") }
                 else { ProgressView() }
             }
-        }.clipShape(RoundedRectangle(cornerRadius:14))
+        }
         .onAppear { open(mobile) }
         .onChange(of:clock.time) { sync() }
         .onChange(of:p.playing) { sync() }

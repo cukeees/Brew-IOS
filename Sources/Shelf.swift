@@ -9,6 +9,8 @@ struct Shelf: View {
     @State private var tab = BrewTab.home
     @State private var category = "Playlists"
     @State private var detail:CollectionCard?
+    // Pages you came through (artist → album), so Back returns to the artist instead of Home.
+    @State private var trail = [CollectionCard]()
     @State private var expanded = false
     @AppStorage("brewWrappedHidden") private var hiddenYear = 0
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -67,7 +69,6 @@ struct Shelf: View {
             bar
         }.animation(.snappy(duration:0.25),value:p.current != nil).buttonStyle(BrewPress()).background { ambient }
         .overlay(alignment:.top) { Garland().offset(y:-8) }
-        .overlay { DropBurst(trigger:p.dropCount,tint:p.aura?.color ?? .rose) }
         .overlay(alignment:.bottom) {
             if let notice = p.notice {
                 Text(notice).font(.brew(14,"Bold")).foregroundStyle(Color.ink)
@@ -109,7 +110,10 @@ struct Shelf: View {
             }
         }
         .onChange(of:tab) { p.sound("whoosh") }
-        .onChange(of:detail?.id) { p.sound(detail == nil ? "whoosh" : "sparkle") }
+        .onChange(of:detail?.id) {
+            p.sound(detail == nil ? "whoosh" : "sparkle")
+            if detail == nil { trail.removeAll() }
+        }
         .onChange(of:p.current?.id) {
             if phase == .active && !expanded && !welcome && intros && !reduce && p.loaded {
                 flashID = UUID()
@@ -149,6 +153,7 @@ struct Shelf: View {
             let id = String(key.dropFirst(5))
             if let card = p.catalog.albums.first(where:{ $0.id == id }) ?? p.catalog.artists.first(where:{ $0.id == id }) {
                 expanded = false
+                if let now = detail, now.id != card.id { trail.append(now) }
                 detail = card
             }
             return
@@ -334,9 +339,37 @@ struct Shelf: View {
             CardShelf(cards:cards,detail:$detail)
         }
     }
+    // Opening a page from inside a page remembers where you were.
+    private var deeper:Binding<CollectionCard?> {
+        Binding(get:{ detail },set:{ next in
+            if let now = detail, let next, now.id != next.id { trail.append(now) }
+            detail = next
+        })
+    }
     func detailView(_ card:CollectionCard) -> some View {
-        VStack(alignment:.leading,spacing:14) {
-            Button { detail = nil } label: { Glyph("chevLeft").frame(width:44,height:44) }.accessibilityLabel("Back")
+        let artist = card.round
+        let key = artist ? String(card.id.dropFirst("artist:".count)) : ""
+        let mine = Set(card.tracks.map(\.id))
+        // An artist page: their albums first (newest first), then their most played songs, then albums they're on.
+        var own = [CollectionCard](), guest = [CollectionCard](), songs = card.tracks
+        if artist {
+            own = p.catalog.albums.filter { Song.key($0.subtitle) == key }
+            own.sort { a,b in
+                let ya = a.tracks.compactMap { $0.m.year }.max() ?? "", yb = b.tracks.compactMap { $0.m.year }.max() ?? ""
+                if ya != yb { return ya > yb }
+                return (a.tracks.compactMap { $0.addedAt }.max() ?? 0) > (b.tracks.compactMap { $0.addedAt }.max() ?? 0)
+            }
+            guest = p.catalog.albums.filter { Song.key($0.subtitle) != key && $0.tracks.contains { mine.contains($0.id) } }
+            let plays = p.plays
+            songs.sort { a,b in
+                let pa = plays[a.id] ?? 0, pb = plays[b.id] ?? 0
+                if pa != pb { return pa > pb }
+                return (a.addedAt ?? 0) > (b.addedAt ?? 0)
+            }
+        }
+        let queue = p.mains(songs)
+        return VStack(alignment:.leading,spacing:14) {
+            Button { detail = trail.popLast() } label: { Glyph("chevLeft").frame(width:44,height:44) }.accessibilityLabel("Back")
             HStack(spacing:16) {
                 Sleeve(card:card,spinning:p.playing && p.source == card.name)
                 VStack(alignment:.leading,spacing:5) {
@@ -344,18 +377,38 @@ struct Shelf: View {
                         if card.round { ArtistReveal(name:card.name) }
                         else { Text(card.name) }
                     }.font(.brew(22,"ExtraBold")).lineLimit(2)
-                    Text(card.subtitle).font(.brew(14)).foregroundStyle(Color.latte)
+                    Text(artist && !own.isEmpty ? card.subtitle + " · " + (own.count == 1 ? "1 album" : "\(own.count) albums") : card.subtitle)
+                        .font(.brew(14)).foregroundStyle(Color.latte)
                     if card.id.hasPrefix("album:") {
                         Text(card.albumInfo).font(.brew(12)).foregroundStyle(Color.latte)
                     }
                     HStack {
-                        Button { p.begin(card.tracks,at:0,from:card.name) } label: { Glyph("play").foregroundStyle(Color.ink).frame(width:44,height:44).background(Color.rose,in:Circle()) }.accessibilityLabel("Play")
-                        Button { p.begin(card.tracks,at:0,from:card.name,shuffle:true) } label: { Glyph("shuffle").frame(width:44,height:44) }.accessibilityLabel("Shuffle")
+                        Button { p.begin(queue,at:0,from:card.name) } label: { Glyph("play").foregroundStyle(Color.ink).frame(width:44,height:44).background(Color.rose,in:Circle()) }.accessibilityLabel("Play")
+                        Button { p.begin(queue,at:0,from:card.name,shuffle:true) } label: { Glyph("shuffle").frame(width:44,height:44) }.accessibilityLabel("Shuffle")
                         DownloadButton(tracks:card.tracks)
                     }.disabled(card.tracks.isEmpty)
                 }
             }
-            SongRows(tracks:card.tracks,label:card.name,entrance:true,numbered:card.id.hasPrefix("album:"))
+            if artist {
+                if !own.isEmpty {
+                    VStack(alignment:.leading,spacing:0) {
+                        SectionTitle(title:own.count == 1 ? "Album" : "Albums")
+                        CardShelf(cards:own,detail:deeper)
+                    }
+                }
+                VStack(alignment:.leading,spacing:0) {
+                    SectionTitle(title:"Popular")
+                    SongRows(tracks:songs,label:card.name,entrance:true,limit:10)
+                }
+                if !guest.isEmpty {
+                    VStack(alignment:.leading,spacing:0) {
+                        SectionTitle(title:"Appears on")
+                        CardShelf(cards:guest,detail:deeper)
+                    }
+                }
+            } else {
+                SongRows(tracks:card.tracks,label:card.name,entrance:true,numbered:card.id.hasPrefix("album:"))
+            }
         }
     }
     var upload:some View {

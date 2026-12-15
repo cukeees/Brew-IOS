@@ -32,11 +32,16 @@ struct SongTitle:View {
     var active = false
     @AppStorage("titleSprinkles") private var enabled = true
     private var title:Text {
-        guard enabled && !active else { return Text(verbatim:song.title).foregroundColor(active ? .rose : .cream) }
         var seed = Sprinkles(song.id)
         var text = Text("")
+        var depth = 0
         for (i,word) in song.title.components(separatedBy:" ").enumerated() {
-            text = text + Text(verbatim:(i == 0 ? "" : " ")+word).foregroundColor(seed.next(word) ?? .cream)
+            // Version parts like "(v1.2)" or "[Sonic Master]" are softer, like on the web.
+            let opens = word.filter { $0 == "(" || $0 == "[" }.count, closes = word.filter { $0 == ")" || $0 == "]" }.count
+            let tagged = depth > 0 || word.hasPrefix("(") || word.hasPrefix("[")
+            depth = max(0,depth + opens - closes)
+            let color:Color = tagged ? Color.latte : active ? .rose : enabled ? (seed.next(word) ?? .cream) : .cream
+            text = text + Text(verbatim:(i == 0 ? "" : " ")+word).foregroundColor(color)
         }
         return text
     }
@@ -127,6 +132,7 @@ struct ListeningSettings:View {
     @AppStorage("lyricSize") private var size = 30
     @AppStorage("lyricPink") private var pink = false
     @AppStorage("artBackdrop") private var backdrop = true
+    @AppStorage("brewGroupVersions") private var versions = true
     @State private var confirm = false
     var body:some View {
         VStack(alignment:.leading,spacing:16) {
@@ -145,6 +151,8 @@ struct ListeningSettings:View {
             VStack(spacing:14) {
                 Toggle("Pink and latte titles",isOn:$sprinkles)
                 Toggle("Artwork background",isOn:$backdrop)
+                Toggle("Group versions",isOn:$versions)
+                Text("Songs that only differ by (…) or […] in the title, like (v1) or [Sessions], show as one song. Tap \u{201C}versions\u{201D} to see them all.").font(.brew(13)).foregroundStyle(Color.latte)
                 if let song = p.current ?? p.songs.first { Divider(); TrackLabel(song:song) }
             }.padding().background(Color.mocha,in:RoundedRectangle(cornerRadius:16))
             Text("Lyrics").font(.brew(20,"ExtraBold"))

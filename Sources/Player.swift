@@ -46,10 +46,7 @@ import MediaPlayer
     private var artTask:Task<Void,Never>?
     // Feel the music (0.7): the song's bass map from Brew (20 values a second, made on the PC by the aligner).
     private var beatMap = [UInt8]()
-    private var drops = [Double]()
-    private var nextDrop = 0
     private var beatFetch:Task<Void,Never>?
-    @Published private(set) var dropCount = 0
     @Published private(set) var beatReady = false
     var hasBeat:Bool { !beatMap.isEmpty }
     func bass(at time:Double) -> Double {
@@ -93,7 +90,27 @@ import MediaPlayer
     // Which way the player cover slides on a song change: +1 forward, -1 back.
     private(set) var skipDirection:CGFloat = 1
     // When a row was swiped a moment ago, its tap must not also play the song.
+    // Versions (0.7.1): which version plays when you tap a song with several (Make this the main version).
+    @Published private(set) var mainVersions = UserDefaults.standard.dictionary(forKey:"brewMainV") as? [String:String] ?? [:]
+    var groupsVersions:Bool { UserDefaults.standard.object(forKey:"brewGroupVersions") as? Bool ?? true }
+    func versions(of t:Song) -> [Song] { catalog.versions[catalog.versionKeys[t.id] ?? ""] ?? [t] }
+    func isMain(_ t:Song) -> Bool {
+        guard catalog.versionKeys[t.id] != nil else { return true }
+        return catalog.grouped(versions(of:t),plays:plays,main:mainVersions).first?.main.id == t.id
+    }
+    func makeMain(_ t:Song) {
+        guard let key = catalog.versionKeys[t.id] else { return }
+        mainVersions[key] = t.id
+        UserDefaults.standard.set(mainVersions,forKey:"brewMainV")
+        note("Main version: " + t.versionLabel)
+    }
+    // A list with one song per group: what Play and Shuffle on a page queue up.
+    func mains(_ tracks:[Song]) -> [Song] {
+        groupsVersions ? catalog.grouped(tracks,plays:plays,main:mainVersions).map(\.main) : tracks
+    }
     var lastSwipe = Date.distantPast
+    private var seekTarget = 0.0
+    private var seekUntil = Date.distantPast
     var justSwiped:Bool { Date().timeIntervalSince(lastSwipe) < 0.45 }
     var mobileVideos = Set<String>()
     @Published var celebration = 0
@@ -500,7 +517,9 @@ import MediaPlayer
         }
         guard items[ObjectIdentifier(item)] == index else { return }
         let time = item.currentTime().seconds
-        if time.isFinite {
+        if Date() < seekUntil && abs(time - seekTarget) > 0.75 {
+            // Still jumping: the old position isn't news.
+        } else if time.isFinite {
             let delta = time - lastTime
             if active && delta > 0 && delta < 1.5 { heard += delta }
             lastTime = time; seconds = max(0,time)
@@ -509,11 +528,6 @@ import MediaPlayer
         if length.isFinite && length > 0 && duration != length { duration = length; publish() }
         if jump > 0 && duration > 0 { let t = jump; jump = 0; seek(t); return }
         liveUpdate()
-        while nextDrop < drops.count && drops[nextDrop] < seconds - 0.6 { nextDrop += 1 }
-        if nextDrop < drops.count && seconds >= drops[nextDrop] {
-            nextDrop += 1
-            if active { dropCount += 1; Haptics.drop() }
-        }
         if !counted, duration > 0, heard >= min(30,duration / 2), let id = current?.id {
             counted = true
             let now = Date().timeIntervalSince1970 * 1000
@@ -623,21 +637,9 @@ import MediaPlayer
             }
         }
     }
-    // Where the song drops: after ~4 s of calmer bass it suddenly gets much stronger (same rule as the web).
-    static func findDrops(_ m:[UInt8]) -> [Double] {
-        guard m.count > 140 else { return [] }
-        var sum = [Double](repeating:0,count:m.count+1)
-        for i in 0..<m.count { sum[i+1] = sum[i] + Double(m[i]) }
-        var out = [Double](), last = -1_000_000
-        for i in 100..<(m.count-20) {
-            let pre = (sum[i-20] - sum[i-100]) / 80, post = (sum[i+20] - sum[i]) / 20
-            if post > 150 && post > pre * 1.8 + 20 && i - last > 500 { out.append(Double(i)/20); last = i }
-        }
-        return out
-    }
     private func loadBeat(_ song:Song) {
         beatFetch?.cancel()
-        beatMap = []; drops = []; nextDrop = 0
+        beatMap = []
         if beatReady { beatReady = false }
         guard !preview else { return }
         let id = song.id
@@ -651,8 +653,6 @@ import MediaPlayer
             guard let self, self.current?.id == id else { return }
             self.beatMap = map
             self.beatReady = !map.isEmpty
-            self.drops = Player.findDrops(map)
-            self.nextDrop = self.drops.firstIndex { $0 > self.seconds } ?? self.drops.count
         }
     }
     // Lyrics on the Lock Screen: the timed lines of the playing song, fetched once per song.
@@ -718,8 +718,12 @@ import MediaPlayer
         seconds = target
         lastTime = target
         if audio.currentItem == nil { resumeAt = target }
-        nextDrop = drops.firstIndex { $0 > target } ?? drops.count
-        audio.seek(to:CMTime(seconds:target,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero)
+        // Until the jump lands, keep showing where you let go (no snapping back to the old spot).
+        seekTarget = target
+        seekUntil = Date().addingTimeInterval(2)
+        audio.seek(to:CMTime(seconds:target,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero) { [weak self] _ in
+            Task { @MainActor in self?.seekUntil = .distantPast }
+        }
         publish()
     }
     func toggle() {

@@ -59,35 +59,51 @@ struct BrewSeek:View {
     @EnvironmentObject var p:Player
     @ObservedObject var progress:PlaybackProgress
     @Environment(\.accessibilityReduceMotion) private var reduce
-    @GestureState private var fraction:CGFloat? = nil
+    // While your finger is down: where the song will go (0…1). Grabbing the dot moves it from where it
+    // was (no jump); touching elsewhere on the bar jumps there. It follows your finger 1:1, no notches.
+    @State private var fraction:CGFloat?
+    @State private var base:CGFloat = 0
     var body:some View {
         let total = max(0.001,p.duration)
-        let percent = fraction ?? CGFloat(min(1,progress.time/total))
+        let played = CGFloat(min(1,max(0,progress.time/total)))
+        let percent = fraction ?? played
+        let held = fraction != nil
         VStack(spacing:0) {
             GeometryReader { g in
                 let width = max(1,g.size.width)
                 let x = width*percent
                 ZStack(alignment:.leading) {
-                    Capsule().fill(.white.opacity(0.23)).frame(height:4)
-                    Capsule().fill(fraction == nil ? Color.cream : Color.rose).frame(width:x,height:4)
-                    Circle().fill(Color.cream).frame(width:12,height:12).scaleEffect(fraction == nil ? 1 : 1.45).offset(x:x-6)
-                    if fraction != nil {
+                    Capsule().fill(.white.opacity(0.23)).frame(height:held ? 8 : 4)
+                    Capsule().fill(held ? Color.rose : Color.cream).frame(width:max(held ? 8 : 4,x),height:held ? 8 : 4)
+                    Circle().fill(Color.cream).frame(width:12,height:12).scaleEffect(held ? 1.6 : 1)
+                        .shadow(color:.black.opacity(held ? 0.3 : 0),radius:4).offset(x:x-6)
+                    if held {
                         Text(stamp(Double(percent)*total)).font(.brew(13,"Bold")).monospacedDigit()
                             .frame(width:62,height:30).background(Color.ink,in:Capsule())
-                            .offset(x:min(max(0,x-31),max(0,width-62)),y:-32)
+                            .offset(x:min(max(0,x-31),max(0,width-62)),y:-34)
+                            .transition(.opacity)
                     }
                 }.frame(width:width,height:g.size.height,alignment:.leading).contentShape(Rectangle())
-                .animation(reduce || fraction != nil ? nil : .linear(duration:0.1),value:progress.time)
-                .gesture(DragGesture(minimumDistance:0).updating($fraction) { event,state,_ in
-                    state = min(1,max(0,event.location.x/width))
-                }.onEnded { event in
-                    p.seek(Double(min(1,max(0,event.location.x/width)))*total)
-                })
+                .animation(reduce ? nil : .spring(response:0.28,dampingFraction:0.8),value:held)
+                .highPriorityGesture(DragGesture(minimumDistance:0,coordinateSpace:.local)
+                    .onChanged { event in
+                        if fraction == nil {
+                            let start = event.startLocation.x
+                            // Near the dot: drag it from where it is. Anywhere else: jump to the finger.
+                            base = abs(start - x) < 30 ? played : min(1,max(0,start/width))
+                            Haptics.tick()
+                        }
+                        fraction = min(1,max(0,base + (event.location.x - event.startLocation.x)/width))
+                    }
+                    .onEnded { _ in
+                        if let fraction { p.seek(Double(fraction)*total) }
+                        fraction = nil
+                        Haptics.tap(0.5)
+                    })
             }.frame(height:44).disabled(p.duration <= 0)
-            HStack { Text(stamp(Double(percent)*total)); Spacer(); Text(stamp(p.duration)) }
+            HStack { Text(stamp(Double(percent)*total)); Spacer(); Text("-" + stamp(max(0,p.duration - Double(percent)*total))) }
                 .font(.brew(12)).monospacedDigit().foregroundStyle(.white.opacity(0.76)).padding(.top,-10)
         }.accessibilityElement(children:.ignore).accessibilityLabel("Playback position")
-        .onChange(of:fraction.map { Int($0 * 20) }) { if fraction != nil { Haptics.tick() } }
         .accessibilityValue(stamp(progress.time)+" of "+stamp(p.duration))
         .accessibilityAdjustableAction { direction in
             p.seek(progress.time + (direction == .increment ? 10 : -10))
