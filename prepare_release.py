@@ -60,7 +60,7 @@ def prepare(root,with_widgets):
     (root/"fingerprints").write_text("".join(value+"\n" for value in prints))
     options = dict(method="app-store-connect",destination="export",teamID=team,signingStyle="manual",
         signingCertificate="Apple Distribution",provisioningProfiles=ids,manageAppVersionAndBuildNumber=False,
-        testFlightInternalTestingOnly=True)
+        testFlightInternalTestingOnly=False)
     (root/"ExportOptions.plist").write_bytes(plistlib.dumps(options))
     pathlib.Path("BrewRelease.yml").write_text(project)
 
