@@ -4,7 +4,7 @@
   python3 discord_sdk.py apply <spec>     add the SDK, the Discord sign-in link and the Application ID to project.yml / BrewRelease.yml
 
 TestFlight requires an iOS SDK and the application ID. Simulator builds can omit Discord."""
-import plistlib
+import plistlib, tempfile
 import pathlib, re, shutil, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -63,6 +63,15 @@ def app_id():
 def apply(spec):
     spec = pathlib.Path(spec)
     app = app_id()
+    # The optional release fetch can succeed without downloading any SDK.
+    local = ROOT / "discord_partner_sdk.framework.zip"
+    if spec.name == "BrewRelease.yml" and local.is_file():
+        print("Using iPhone SDK from repository root:", local.name)
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copy2(local, tmp)
+            fetch(tmp)
+        if not device_framework(DEVICE):
+            raise SystemExit("::error::Expected an iPhone framework inside discord_partner_sdk.framework.zip")
     chosen = SDK if SDK.is_dir() else DEVICE
     if spec.name == "project.yml" and (chosen == DEVICE or not app):
         print("Simulator preview without Discord (no simulator SDK or app ID).")
