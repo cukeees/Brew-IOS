@@ -83,68 +83,98 @@ struct Shelf: View {
         }
         .animation(reduce ? nil : .snappy(duration:0.25),value:p.notice)
     }
-    var body:some View {
+    var body: some View {
+        presentedShelf
+            .onChange(of: welcome, initial: true) { scheduleNews() }
+            .onChange(of: p.route, initial: true) { handleRoute() }
+            .onAppear { configurePreview() }
+    }
+
+    private var presentedShelf: some View {
+        animatedShelf
+            .fullScreenCover(isPresented: $expanded, onDismiss: { p.showLyrics = false }) {
+                NowPlaying().environmentObject(p)
+            }
+            .sheet(isPresented: $news) { WhatsNew() }
+    }
+
+    private var animatedShelf: some View {
+        let animation: Animation? = reduce ? nil : Animation.easeOut(duration: 0.16)
+        let page: String = detail?.id ?? tab.rawValue
+        return navigationShelf
+            .onChange(of: p.current?.id) { updateSongFlash() }
+            .onChange(of: expanded) { flash = nil }
+            .onChange(of: intros) { flash = nil }
+            .animation(animation, value: page)
+    }
+
+    private var navigationShelf: some View {
         shelves.overlay { entrance }
-        .task {
-            #if DEBUG
-            if p.preview && ProcessInfo.processInfo.arguments.contains("-motion") {
-                do {
-                    try await Task.sleep(for:.milliseconds(1600))
-                    welcome = false
-                    detail = p.catalog.albums.first
-                    try await Task.sleep(for:.milliseconds(1400))
-                    if let album = detail, let first = album.tracks.first {
-                        p.begin(album.tracks,at:0,from:album.name)
-                        try await Task.sleep(for:.milliseconds(1700))
-                        await p.like(first)
-                    }
-                    try await Task.sleep(for:.milliseconds(1500))
-                    expanded = true
-                } catch { return }
-                return
-            }
-            #endif
-            if p.preview || reduce || !intros { welcome = false }
-            else {
-                try? await Task.sleep(for:.milliseconds(1550))
+            .task { await runEntrance() }
+            .onChange(of: tab) { p.sound("whoosh") }
+            .onChange(of: detail?.id) { detailChanged() }
+    }
+
+    private func detailChanged() {
+        p.sound(detail == nil ? "whoosh" : "sparkle")
+        if detail == nil { trail.removeAll() }
+    }
+
+    private func updateSongFlash() {
+        guard phase == .active, !expanded, !welcome, intros, !reduce, p.loaded else {
+            flash = nil
+            return
+        }
+        flashID = UUID()
+        flash = p.current
+    }
+
+    private func scheduleNews() {
+        guard !welcome, !p.preview, !p.visitor, WhatsNew.due else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1200))
+            if !expanded { news = true }
+        }
+    }
+
+    @MainActor private func runEntrance() async {
+        #if DEBUG
+        if p.preview && ProcessInfo.processInfo.arguments.contains("-motion") {
+            do {
+                try await Task.sleep(for:.milliseconds(1600))
                 welcome = false
-            }
+                detail = p.catalog.albums.first
+                try await Task.sleep(for:.milliseconds(1400))
+                if let album = detail, let first = album.tracks.first {
+                    p.begin(album.tracks,at:0,from:album.name)
+                    try await Task.sleep(for:.milliseconds(1700))
+                    await p.like(first)
+                }
+                try await Task.sleep(for:.milliseconds(1500))
+                expanded = true
+            } catch { return }
+            return
         }
-        .onChange(of:tab) { p.sound("whoosh") }
-        .onChange(of:detail?.id) {
-            p.sound(detail == nil ? "whoosh" : "sparkle")
-            if detail == nil { trail.removeAll() }
+        #endif
+        if p.preview || reduce || !intros { welcome = false }
+        else {
+            try? await Task.sleep(for:.milliseconds(1550))
+            welcome = false
         }
-        .onChange(of:p.current?.id) {
-            if phase == .active && !expanded && !welcome && intros && !reduce && p.loaded {
-                flashID = UUID()
-                flash = p.current
-            } else { flash = nil }
-        }
-        .onChange(of:expanded) { flash = nil }
-        .onChange(of:intros) { flash = nil }
-        .animation(reduce ? nil : .easeOut(duration:0.16),value:detail?.id ?? tab.rawValue)
-        .fullScreenCover(isPresented:$expanded,onDismiss:{ p.showLyrics = false }) { NowPlaying().environmentObject(p) }
-        .sheet(isPresented:$news) { WhatsNew() }
-        // What's new: once per version, after the welcome intro, never during a preview run or for a sample visitor
-        .onChange(of:welcome,initial:true) {
-            guard !welcome, !p.preview, !p.visitor, WhatsNew.due else { return }
-            Task { try? await Task.sleep(for:.seconds(1.2)); if !expanded { news = true } }
-        }
-        .onChange(of:p.route,initial:true) { handleRoute() }
-        .onAppear {
-            #if DEBUG
-            let args = ProcessInfo.processInfo.arguments
-            guard p.preview else { return }
-            if args.contains("-mini") { p.begin(p.songs,at:1,from:"Recently played") }
-            if args.contains("-album") { detail = p.catalog.albums.first }
-            if args.contains("-songs") { tab = .library; category = "Songs" }
-            if args.contains("-settings") { tab = .settings }
-            if args.contains("-search") { tab = .search }
-            if args.contains("-library") { tab = .library }
-            if args.contains("-player") { p.begin(p.songs,at:0,from:"New in Brew"); expanded = true }
-            #endif
-        }
+    }
+
+    private func configurePreview() {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        guard p.preview else { return }
+        if args.contains("-mini") { p.begin(p.songs,at:1,from:"Recently played") }
+        if args.contains("-album") { detail = p.catalog.albums.first }
+        if args.contains("-songs") { tab = .library; category = "Songs" }
+        if args.contains("-settings") { tab = .settings }
+        if args.contains("-search") { tab = .search }
+        if args.contains("-library") { tab = .library }
+        if args.contains("-player") { p.begin(p.songs,at:0,from:"New in Brew"); expanded = true }
+        #endif
     }
     private func handleRoute() {
         guard let key = p.route else { return }
