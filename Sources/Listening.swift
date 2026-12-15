@@ -208,15 +208,42 @@ struct ChartsData {
             }
         }
         result.unique = order.count
-        result.songs = order.compactMap { k -> ChartSong? in
-            guard let list = members[k], !list.isEmpty else { return nil }
-            let total = list.reduce(0) { $0 + counts[$1.id,default:0] }
-            return ChartSong(id:k,song:main(k,list,counts),plays:total,versions:list.count)
-        }.sorted { $0.plays == $1.plays ? $0.song.title < $1.song.title : $0.plays > $1.plays }.prefix(10).map { $0 }
-        result.artists = artists.map { ChartGroup(id:"artist:"+$0.key,name:$0.value.name,detail:"",plays:$0.value.plays,face:$0.value.face) }
-            .sorted { $0.plays == $1.plays ? $0.name < $1.name : $0.plays > $1.plays }.prefix(10).map { $0 }
-        result.albums = albums.map { ChartGroup(id:"album:"+$0.key,name:$0.value.name,detail:$0.value.artist,plays:$0.value.plays,face:$0.value.face) }
-            .sorted { $0.plays == $1.plays ? $0.name < $1.name : $0.plays > $1.plays }.prefix(10).map { $0 }
+        var rankedSongs = [ChartSong]()
+        for key in order {
+            guard let list = members[key], !list.isEmpty else { continue }
+            var total = 0
+            for song in list { total += counts[song.id, default: 0] }
+            let representative = main(key, list, counts)
+            rankedSongs.append(ChartSong(id: key, song: representative, plays: total, versions: list.count))
+        }
+        rankedSongs.sort { (a: ChartSong, b: ChartSong) -> Bool in
+            if a.plays != b.plays { return a.plays > b.plays }
+            return a.song.title < b.song.title
+        }
+        result.songs = Array(rankedSongs.prefix(10))
+
+        func topGroups(_ groups: [ChartGroup]) -> [ChartGroup] {
+            let ranked = groups.sorted { (a: ChartGroup, b: ChartGroup) -> Bool in
+                if a.plays != b.plays { return a.plays > b.plays }
+                return a.name < b.name
+            }
+            return Array(ranked.prefix(10))
+        }
+        var artistRows = [ChartGroup]()
+        for (key, artist) in artists {
+            let row = ChartGroup(id: "artist:" + key, name: artist.name, detail: "",
+                                 plays: artist.plays, face: artist.face)
+            artistRows.append(row)
+        }
+        result.artists = topGroups(artistRows)
+
+        var albumRows = [ChartGroup]()
+        for (key, album) in albums {
+            let row = ChartGroup(id: "album:" + key, name: album.name, detail: album.artist,
+                                 plays: album.plays, face: album.face)
+            albumRows.append(row)
+        }
+        result.albums = topGroups(albumRows)
         return result
     }
 }
