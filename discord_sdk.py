@@ -3,18 +3,27 @@
   python3 discord_sdk.py fetch <folder>   unpack the SDK download (a GitHub release called "discord-sdk") into Vendor/
   python3 discord_sdk.py apply <spec>     add the SDK, the Discord sign-in link and the Application ID to project.yml / BrewRelease.yml
 
-Needs Vendor/discord_partner_sdk.xcframework and DISCORD_APP_ID.txt (your Discord Application ID, only digits).
-Without either, nothing changes: Brew builds as before and Settings says Discord isn't in this build."""
+TestFlight requires an iOS SDK and the application ID. Simulator builds can omit Discord."""
+import plistlib
 import pathlib, re, shutil, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent
 SDK = ROOT / "Vendor" / "discord_partner_sdk.xcframework"
 
 
+DEVICE = SDK.with_suffix(".framework")
+
+
+def device_framework(path):
+    if not all((path / f).is_file() for f in (
+            "Info.plist", "discord_partner_sdk", "Headers/discordpp.h", "Headers/cdiscord.h")):
+        return False
+    info = plistlib.loads((path / "Info.plist").read_bytes())
+    return info.get("DTPlatformName") == "iphoneos"
+
+
 def fetch(folder):
     folder = pathlib.Path(folder)
-    work = folder / "unpacked"
-    work.mkdir(parents=True, exist_ok=True)
     # Unzip everything (the download may hold more zips inside), keeping framework symlinks intact.
     for _ in range(3):
         for z in list(folder.rglob("*.zip")):
@@ -23,14 +32,21 @@ def fetch(folder):
             out = z.with_suffix("")
             subprocess.run(["unzip", "-q", "-o", str(z), "-d", str(out)], check=True)
     found = [p for p in folder.rglob("discord_partner_sdk.xcframework") if p.is_dir()]
+    dest = SDK
     if not found:
-        print("::warning::The discord-sdk release has no discord_partner_sdk.xcframework inside. Building without Discord.")
+        dest = DEVICE
+        found = [p for p in folder.rglob(DEVICE.name) if device_framework(p)]
+    if not found:
+        print("::warning::No supported Discord iOS framework found.")
         return
     SDK.parent.mkdir(exist_ok=True)
-    if SDK.exists():
-        shutil.rmtree(SDK)
-    shutil.copytree(found[0], SDK, symlinks=True)
-    print("Discord SDK ready:", found[0].relative_to(folder))
+    for old in (SDK, DEVICE):
+        if old.exists():
+            shutil.rmtree(old)
+    shutil.copytree(found[0], dest, symlinks=True)
+    if dest == DEVICE:
+        (dest / "discord_partner_sdk").chmod(0o755)
+    print("Discord SDK ready:", dest.name)
 
 
 def app_id():
@@ -47,10 +63,14 @@ def app_id():
 def apply(spec):
     spec = pathlib.Path(spec)
     app = app_id()
-    if not SDK.is_dir() or not app:
-        missing = "the SDK (a GitHub release named discord-sdk)" if not SDK.is_dir() else "your Application ID in DISCORD_APP_ID.txt"
-        print(f"::notice::Building without Discord: missing {missing}.")
+    chosen = SDK if SDK.is_dir() else DEVICE
+    if spec.name == "project.yml" and (chosen == DEVICE or not app):
+        print("Simulator preview without Discord (no simulator SDK or app ID).")
         return
+    if not app:
+        raise SystemExit("::error::Missing Discord application ID in DISCORD_APP_ID.txt")
+    if chosen == DEVICE and not device_framework(DEVICE):
+        raise SystemExit("::error::Missing Discord iPhone SDK. Check the discord-sdk release asset and Actions read permissions.")
     text = spec.read_text()
     head, sep, tail = text.partition("  BrewWidgets:\n")   # the Brew app target comes first
 
@@ -67,7 +87,12 @@ def apply(spec):
     put("            CFBundleURLSchemes: [cukeesbrew]\n",
         "          - CFBundleURLName: com.cukees.brew.discord\n"
         f"            CFBundleURLSchemes: [discord-{app}]\n")
-    dep = "      - framework: Vendor/discord_partner_sdk.xcframework\n        embed: true\n"
+    settings = ('        CLANG_CXX_LANGUAGE_STANDARD: "c++17"\n'
+                '        CLANG_CXX_LIBRARY: libc++\n')
+    if chosen == DEVICE:
+        settings += '        FRAMEWORK_SEARCH_PATHS: ["$(inherited)", "$(PROJECT_DIR)/Vendor"]\n'
+    put('        SWIFT_VERSION: "5.0"\n', settings)
+    dep = f"      - framework: Vendor/{chosen.name}\n        embed: true\n        codeSign: true\n"
     if "    dependencies:\n" in head:
         put("    dependencies:\n", dep)
     else:
