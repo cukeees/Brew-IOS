@@ -385,7 +385,7 @@ struct Shelf: View {
                     HStack {
                         Button { p.begin(queue,at:0,from:card.name) } label: { Glyph("play").foregroundStyle(Color.ink).frame(width:44,height:44).background(Color.rose,in:Circle()) }.accessibilityLabel("Play")
                         Button { p.begin(queue,at:0,from:card.name,shuffle:true) } label: { Glyph("shuffle").frame(width:44,height:44) }.accessibilityLabel("Shuffle")
-                        DownloadButton(tracks:card.tracks)
+                        if !p.guest { DownloadButton(tracks:card.tracks) }
                     }.disabled(card.tracks.isEmpty)
                 }
             }

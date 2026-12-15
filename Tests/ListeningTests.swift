@@ -2,6 +2,13 @@ import Foundation
 
 @main struct ListeningTests {
     static func main() throws {
+        let publicJSON = #"{"me":{"id":-1,"name":"Guest","kind":"biscuit","sample":true,"visit":true},"tracks":[{"id":"brewsample00","akey":"a/brewsample00/brew","m":{"title":"First Light","duration":24},"video":"brewsample00"}],"playlists":[],"state":[]}"#
+        let publicCatalog = try JSONDecoder().decode(Library.self,from:Data(publicJSON.utf8))
+        precondition(publicCatalog.me?.sample == true && publicCatalog.me?.visit == true)
+        precondition(publicCatalog.tracks.first?.video == "brewsample00")
+        let oldJSON = #"{"me":{"id":1,"name":"Owner","kind":"owner"},"tracks":[],"playlists":[],"state":[]}"#
+        let oldCatalog = try JSONDecoder().decode(Library.self,from:Data(oldJSON.utf8))
+        precondition(oldCatalog.me?.sample == nil && oldCatalog.me?.visit == nil)
         let fixture = #"""
         [
           {"id":"b","akey":"b","m":{"title":"Late","artist":"Simo","album":"club","trackNo":"10/14"}},

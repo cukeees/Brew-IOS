@@ -10,6 +10,8 @@ import MediaPlayer
     private(set) var catalog = Catalog()
     @Published var name = "Brew"
     @Published var guest = false
+    @Published var sample = false
+    @Published var visitor = false
     @Published var recent = [String:Double]()
     @Published var plays = [String:Int]()
     @Published var likedAt = [String:Double]()
@@ -238,14 +240,14 @@ import MediaPlayer
         if at > 1 { jump = at }
     }
     func saveSession() {
-        guard !preview, let t = current, queue.indices.contains(index) else { return }
+        guard !preview, !visitor, let t = current, queue.indices.contains(index) else { return }
         let lo = max(0,index-200), hi = min(queue.count,index+300)
         let saved:[String:Any] = ["ids":queue[lo..<hi].map(\.id),"song":t.id,"time":seconds,
                                   "source":source,"account":accountID ?? -1]
         UserDefaults.standard.set(saved,forKey:"brewSession")
     }
     private func restoreSession() {
-        guard !preview, current == nil, queue.isEmpty,
+        guard !preview, !visitor, current == nil, queue.isEmpty,
               let saved = UserDefaults.standard.dictionary(forKey:"brewSession"),
               (saved["account"] as? Int) == (accountID ?? -1),
               let ids = saved["ids"] as? [String], let song = saved["song"] as? String else { return }
@@ -260,16 +262,18 @@ import MediaPlayer
         current = tracks[at]
         publish()
     }
-    func refresh(password:String? = nil) async {
+    func refresh(password:String? = nil, taste:Bool = false) async {
         if preview { return }
         guard !busy else { return }
         busy = true
         defer { busy = false }
         do {
-            if let password { _ = try await API.call("/api/enter",["password":password,"device":"Brew iOS"]) }
+            if taste { _ = try await API.call("/api/taste",[:]) }
+            else if let password { _ = try await API.call("/api/enter",["password":password,"device":"Brew iOS"]) }
             let raw = try await API.call("/api/library?view=phone")
             let data = try JSONDecoder().decode(Library.self,from:raw)
-            try? raw.write(to:Downloads.libraryFile,options:.atomic)
+            if data.me?.kind == "owner" { try? raw.write(to:Downloads.libraryFile,options:.atomic) }
+            else { try? FileManager.default.removeItem(at:Downloads.libraryFile) }
             Downloads.shared.offline = false
             install(data)
             restoreSession()
@@ -278,10 +282,10 @@ import MediaPlayer
             // Leaving the screen or letting go of a refresh cancels the request. That is not an error.
             if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
             let expired = (error as NSError).code == 401
-            if expired { reset(); if password != nil { message = error.localizedDescription }; return }
+            if expired { reset(); if password != nil || taste { message = error.localizedDescription }; return }
             // No internet: open the library Brew kept from last time, so downloads still play.
-            if password == nil, !signedIn, let raw = try? Data(contentsOf:Downloads.libraryFile),
-               let data = try? JSONDecoder().decode(Library.self,from:raw) {
+            if !taste, password == nil, !signedIn, let raw = try? Data(contentsOf:Downloads.libraryFile),
+               let data = try? JSONDecoder().decode(Library.self,from:raw), data.me?.kind == "owner" {
                 Downloads.shared.offline = true
                 install(data)
                 restoreSession()
@@ -301,6 +305,8 @@ import MediaPlayer
             accountID = data.me?.id
             name = data.me?.name ?? "Brew"
             guest = data.me?.kind == "biscuit"
+            sample = data.me?.sample == true
+            visitor = data.me?.visit == true
             var dates = [String:Double](), counts = [String:Int](), hearts = [String:Double]()
             for state in data.state {
                 if state.last > 0 { dates[state.id] = state.last }
@@ -324,20 +330,30 @@ import MediaPlayer
         WidgetBridge.shared.update(recent:ids.compactMap { catalog.lookup[$0] })
     }
     // Plays heard with no internet are kept and sent the next time Brew is online.
+    private var playsKey:String { "brewPendingPlays.\(accountID ?? -1).\(sample ? "sample" : "library")" }
     private func savePlay(_ id:String,_ at:Double) {
-        var saved = UserDefaults.standard.array(forKey:"brewPendingPlays") as? [[Any]] ?? []
+        guard signedIn, !visitor, accountID != nil else { return }
+        var saved = UserDefaults.standard.array(forKey:playsKey) as? [[Any]] ?? []
         saved.append([id,at])
-        UserDefaults.standard.set(Array(saved.suffix(500)),forKey:"brewPendingPlays")
+        UserDefaults.standard.set(Array(saved.suffix(500)),forKey:playsKey)
     }
     private func sendSavedPlays() async {
-        guard let saved = UserDefaults.standard.array(forKey:"brewPendingPlays") as? [[Any]], !saved.isEmpty else { return }
-        UserDefaults.standard.removeObject(forKey:"brewPendingPlays")
+        guard signedIn, !visitor, accountID != nil else { return }
+        let expected = session
+        guard let saved = UserDefaults.standard.array(forKey:playsKey) as? [[Any]], !saved.isEmpty else { return }
+        UserDefaults.standard.removeObject(forKey:playsKey)
         for row in saved {
+            guard expected == session else { return }
             guard row.count == 2, let id = row[0] as? String, let at = row[1] as? Double else { continue }
-            if (try? await API.call("/api/play",["id":id,"at":at])) == nil { savePlay(id,at) }
+            if (try? await API.call("/api/play",["id":id,"at":at])) == nil, expected == session { savePlay(id,at) }
         }
     }
     func reset() {
+        sample = false; visitor = false; guest = false; artistArt = [:]
+        try? FileManager.default.removeItem(at:Downloads.libraryFile)
+        WidgetBridge.shared.clear()
+        UserDefaults.standard.removeObject(forKey:"brewSession")
+        resumeAt = 0; Downloads.shared.offline = false; Downloads.shared.cancelAll()
         stopBlend()
         liveLines = []; liveSong = nil; liveFetch?.cancel(); lockLine = nil
         sleepTimer(nil); accountID = nil
@@ -358,7 +374,7 @@ import MediaPlayer
         busy = true
         defer { busy = false }
         do { _ = try await API.call("/api/logout",[:]); reset() }
-        catch { message = error.localizedDescription }
+        catch { if (error as NSError).code == 401 { reset(); return }; message = error.localizedDescription }
     }
     func like(_ song:Song) async {
         let id = song.id, on = !likes.contains(song.id), owner = session
@@ -533,9 +549,11 @@ import MediaPlayer
             let now = Date().timeIntervalSince1970 * 1000
             recent[id] = now; plays[id,default:0] += 1
             widgetsRecent()
-            if !preview {
+            if !preview && !visitor {
+                let expected = session
                 Task {
-                    if (try? await API.call("/api/play",["id":id,"at":now])) == nil { self.savePlay(id,now) }
+                    guard self.session == expected else { return }
+                    if (try? await API.call("/api/play",["id":id,"at":now])) == nil, self.session == expected { self.savePlay(id,now) }
                 }
             }
         }
@@ -685,7 +703,7 @@ import MediaPlayer
     // Control Center, in the car and on the Apple Watch.
     private(set) var lockLine:String?
     func liveUpdate() {
-        guard !preview, let t = current else { return }
+        guard !preview, !visitor, let t = current else { return }
         var line:String?
         if UserDefaults.standard.object(forKey:"lockLyrics") as? Bool ?? true {
             let offset = (t.m.lyricsOffset ?? 0) + UserDefaults.standard.double(forKey:"lyric-offset-"+t.id)

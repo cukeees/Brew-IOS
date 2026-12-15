@@ -96,7 +96,7 @@ jobs:
             CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$(cat "$d/team")" \
             CODE_SIGN_IDENTITY="Apple Distribution" \
             MARKETING_VERSION=1.0 CURRENT_PROJECT_VERSION="$(date -u +%s)" archive
-      - name: Export internal TestFlight build
+      - name: Export TestFlight build for internal and external testing
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/brew"

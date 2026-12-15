@@ -140,6 +140,7 @@ struct ListeningSettings:View {
                 BrewArt.image("cup").resizable().scaledToFit().frame(width:55,height:55)
                 VStack(alignment:.leading,spacing:4) {
                     Text(p.name).font(.brew(22,"ExtraBold"))
+                    if p.sample { Text(p.visitor ? "Samples · Temporary session" : "Sample collection").font(.brew(13)).foregroundStyle(Color.rose) }
                     Text(CollectionCard.count(p.songs.count)+" · \(p.mixes.count) \(p.mixes.count == 1 ? "playlist" : "playlists")").font(.brew(14)).foregroundStyle(Color.latte)
                 }
                 Spacer()
@@ -168,7 +169,7 @@ struct ListeningSettings:View {
                     .font(.brew(CGFloat(size),"ExtraBold"))
             }.padding().background(Color.mocha,in:RoundedRectangle(cornerRadius:16))
             RecapShortcut()
-            DownloadSettings()
+            if !p.guest { DownloadSettings() }
             BrewExtras()
             Link("Brew on the web ↗",destination:URL(string:"https://cukees.com/app")!).foregroundStyle(Color.pale)
             Button("Sign out") { confirm = true }.foregroundStyle(Color.latte)

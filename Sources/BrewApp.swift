@@ -25,17 +25,36 @@ struct Root: View {
             } else if p.signedIn {
                 Shelf()
             } else {
-                VStack(spacing: 20) {
-                    BrewArt.image("cup").resizable().scaledToFit().frame(width: 116)
-                    Text("brew").font(.custom("BagelFatOne-Regular",size:52)).foregroundStyle(Color.rose)
-                    SecureField("Brew password", text: $password)
-                        .textContentType(.password).padding().background(Color.mocha, in: Capsule())
-                        .onSubmit { signIn() }
-                    Button(action: signIn) {
-                        Text(p.busy ? "Signing in…" : "Sign in").bold().frame(maxWidth: .infinity).padding()
-                            .background(Color.rose, in: Capsule()).foregroundStyle(Color.roast)
-                    }.disabled(password.isEmpty || p.busy)
-                }.padding(32)
+                RadialGradient(colors:[Color.rose.opacity(0.17),.clear],center:.init(x:0.5,y:0.28),startRadius:1,endRadius:270).ignoresSafeArea()
+                GeometryReader { geo in
+                    ScrollView {
+                        VStack(spacing:14) {
+                            Image("WelcomeBear").resizable().scaledToFit().frame(width:116,height:116)
+                                .clipShape(RoundedRectangle(cornerRadius:30,style:.continuous))
+                                .shadow(color:Color.rose.opacity(0.24),radius:25,y:10).accessibilityHidden(true)
+                            Text("brew").font(.custom("BagelFatOne-Regular",size:52)).foregroundStyle(Color.rose)
+                            Text("Welcome in. What are we listening to?").font(.brew(16)).foregroundStyle(Color.pale).padding(.bottom,10)
+                            HStack {
+                                Image(systemName:"lock").foregroundStyle(Color.latte)
+                                SecureField("Your Brew password",text:$password)
+                                    .textContentType(.password).submitLabel(.go).onSubmit { signIn() }
+                            }.padding().background(Color.mocha,in:RoundedRectangle(cornerRadius:18))
+                            Button(action:signIn) {
+                                Text(p.busy ? "Opening Brew…" : "Sign in").font(.brew(17,"ExtraBold")).frame(maxWidth:.infinity).padding()
+                                    .background(Color.rose,in:Capsule()).foregroundStyle(Color.roast)
+                            }.disabled(password.isEmpty || p.busy)
+                            Button {
+                                password = ""
+                                Task { await p.refresh(taste:true) }
+                            } label: {
+                                Label("Play the sample collection",systemImage:"play.fill").font(.brew(16,"ExtraBold")).frame(maxWidth:.infinity).padding()
+                                    .overlay(Capsule().stroke(Color.rose.opacity(0.42)))
+                            }.foregroundStyle(Color.rose).disabled(p.busy)
+                            Text("Three instrumentals, timed lyrics and a video. No password needed. Sample sessions don’t save changes.").font(.brew(14)).foregroundStyle(Color.latte)
+                        }.multilineTextAlignment(.center).frame(maxWidth:420).padding(26)
+                            .frame(maxWidth:.infinity,minHeight:geo.size.height)
+                    }.scrollBounceBehavior(.basedOnSize)
+                }
             }
         }
         .task {

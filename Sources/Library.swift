@@ -121,7 +121,7 @@ struct ArtistArt: Decodable {
     }
 }
 struct Library: Decodable {
-    struct Account: Decodable { let name: String; let kind: String?; let id:Int? }
+    struct Account: Decodable { let name: String; let kind: String?; let id:Int?; var sample:Bool? = nil; var visit:Bool? = nil }
     let me: Account?
     struct Status: Decodable {
         let id: String

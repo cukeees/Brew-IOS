@@ -1,3 +1,5 @@
+> Release update, 15 December 2026. See EXTERNAL-TESTFLIGHT.md first. This copy now exports for external and internal testing. Older release instructions below describe the previous build.
+
 # Brew for iPhone 0.7.1
 
 Read this before you build. Part 4 is the only part where you have to do something on the Apple site, and it's only needed for the Home Screen widgets.

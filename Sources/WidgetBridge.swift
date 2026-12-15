@@ -10,6 +10,12 @@ import WidgetKit
     private var fetching = Set<String>()
     private var recentSongs = [Song]()
 
+    func clear() {
+        recentSongs = []; lastNow = ""; lastRecent = ""
+        snapshot = BrewShared.Snapshot(now:nil,recent:[])
+        BrewShared.save(snapshot)
+        WidgetCenter.shared.reloadAllTimelines()
+    }
     // A small square copy of the playing cover.
     func saveCover(_ image:UIImage,key:String) {
         guard let url = BrewShared.imageFile(Downloads.safe(key) + ".jpg") else { return }

@@ -119,9 +119,9 @@ struct SongMenu: View {
         Menu {
             Button("Play next", systemImage:"text.insert") { p.playNext(song) }
             Button("Add to queue",systemImage:"text.append") { p.append(song); p.note("Added to queue") }
-            if Downloads.shared.has(song.id) {
+            if !p.guest && Downloads.shared.has(song.id) {
                 Button("Remove download",systemImage:"trash") { Downloads.shared.remove([song]) }
-            } else {
+            } else if !p.guest {
                 Button("Download",systemImage:"arrow.down.circle") { Downloads.shared.download([song]) }
             }
             Button(p.likes.contains(song.id) ? "Unlike" : "Like",systemImage:"heart") { Task { await p.like(song) } }

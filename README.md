@@ -1,3 +1,7 @@
+> Start with BREW-0.8.0.md for the latest permission and rollout instructions. The notes below are historical.
+
+> Release update, 15 December 2026. See EXTERNAL-TESTFLIGHT.md first. This copy now exports for external and internal testing. Older release instructions below describe the previous build.
+
 # Brew Native 0.7.1 · Windows to iPhone
 
 **Start with BREW-IOS-0.7.1.md** (next to this file): what changed, the one-time Apple setup for the Home Screen widgets (part 4), how to give Brew to friends and keep TestFlight running, and a test checklist. BREW-IOS-0.6.0.md covers the earlier versions.
