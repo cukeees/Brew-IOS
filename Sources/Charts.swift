@@ -29,12 +29,13 @@ struct ChartsPage:View {
             }
             return best ?? list[0]
         }
-        return ChartsData.make(log,range:range,lookup:catalog.lookup,versionKey:grouping ? byVersion : nil,main:pick)
+        return ChartsData.make(log,range:p.own ? .all : range,lookup:catalog.lookup,versionKey:grouping ? byVersion : nil,main:pick)
     }
 
     var body:some View {
         VStack(alignment:.leading,spacing:0) {
-            ranges
+            if !p.preview && !p.visitor { CommunityCharts() }
+            if p.own { SectionTitle(title:"All time") } else { ranges }
             if let data {
                 if data.songs.isEmpty { empty } else { charts(data) }
             } else if let errorText {
@@ -55,7 +56,14 @@ struct ChartsPage:View {
     private func load() async {
         guard let id = p.accountID else { errorText = "Sign in and refresh your library to see your charts."; return }
         do {
-            let raw = try await API.call("/api/charts/"+String(id))
+            let raw:Data
+            if p.own {
+                let rows:[[Any]] = p.plays.compactMap { pair -> [Any]? in
+                    guard pair.value > 0 else { return nil }
+                    return [pair.key,pair.value,[Double]()]
+                }
+                raw = try JSONSerialization.data(withJSONObject:["id":id,"rows":rows] as [String:Any])
+            } else { raw = try await API.call("/api/charts/"+String(id)) }
             let fresh = try JSONDecoder().decode(ChartLog.self,from:raw)
             guard !Task.isCancelled, fresh.id == String(id) else { return }
             errorText = nil
@@ -96,7 +104,7 @@ struct ChartsPage:View {
     private var empty:some View {
         VStack(spacing:10) {
             Image(systemName:"chart.bar.fill").font(.system(size:38)).foregroundStyle(Color.rose.opacity(0.8))
-            Text(range == .all ? "No plays yet" : "No plays in this period").font(.brew(18,"ExtraBold"))
+            Text(p.own || range == .all ? "No plays yet" : "No plays in this period").font(.brew(18,"ExtraBold"))
             Text("A play counts once you've listened for 30 seconds (or half the song, if it's shorter).")
                 .font(.brew(14)).foregroundStyle(Color.latte).multilineTextAlignment(.center)
         }.frame(maxWidth:.infinity).padding(.vertical,44).padding(.horizontal,20)

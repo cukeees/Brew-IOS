@@ -3,6 +3,7 @@ import SwiftUI
 struct QueuePage:View {
     @EnvironmentObject var p:Player
     var body:some View {
+        ContinuePlayback(relay:p.relay)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:12) {

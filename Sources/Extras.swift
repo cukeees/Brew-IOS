@@ -188,7 +188,7 @@ struct WhatsNew:View {
                     .rotationEffect(.degrees(shown ? -5 : 5)).animation(.easeInOut(duration:1.2).repeatForever(),value:shown)
                 VStack(alignment:.leading,spacing:0) {
                     Text("Welcome to Brew").font(.custom("BagelFatOne-Regular",size:34)).foregroundStyle(Color.rose)
-                    Text("cukees.com").font(.brew(13,"ExtraBold")).tracking(2.2).foregroundStyle(Color.latte)
+                    Link("cukees.com",destination:API.root).font(.brew(13,"ExtraBold")).tracking(2.2).foregroundStyle(Color.latte)
                 }
                 ForEach(Array(items.enumerated()),id:\.offset) { i,item in
                     HStack(alignment:.top,spacing:13) {

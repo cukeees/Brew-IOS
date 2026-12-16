@@ -303,7 +303,7 @@ struct Shelf: View {
 
     @ViewBuilder private var home: some View {
         OfflineBanner()
-        HandoffBanner()
+        ContinuePlayback(relay:p.relay)
         if let year = wrappedYear {
             WrappedBanner(year: year, hide: { withAnimation { hiddenYear = year } })
         }
@@ -440,8 +440,12 @@ struct Shelf: View {
                     }
                 }
                 VStack(alignment:.leading,spacing:0) {
-                    SectionTitle(title:"Popular")
-                    SongRows(tracks:songs,label:card.name,entrance:true,limit:10)
+                    SectionTitle(title:"Most played by you")
+                    SongRows(tracks:Array(songs.prefix(5)),label:card.name,entrance:true,limit:5)
+                    if songs.count > 5 {
+                        SectionTitle(title:"More songs")
+                        SongRows(tracks:Array(songs.dropFirst(5)),label:card.name)
+                    }
                 }
                 if !guest.isEmpty {
                     VStack(alignment:.leading,spacing:0) {

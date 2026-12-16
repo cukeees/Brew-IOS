@@ -262,42 +262,7 @@ struct Garland:View {
     }
 }
 
-struct MusicBear:View {
-    let playing:Bool
-    @Environment(\.accessibilityReduceMotion) var reduce
-    @AppStorage("musicBear") var show = true
-    var body:some View {
-        if show {
-            TimelineView(.animation(minimumInterval:0.06,paused:reduce || !playing || ProcessInfo.processInfo.isLowPowerModeEnabled)) { tick in
-                Canvas { ctx,_ in
-                    let hour = Calendar.current.component(.hour,from:tick.date)
-                    let seconds = tick.date.timeIntervalSinceReferenceDate
-                    let sleepy = hour < 5 || !playing || (!reduce && seconds.truncatingRemainder(dividingBy:4.3) < 0.15)
-                    let bounce = playing && !reduce ? CGFloat(1 + sin(seconds*4.6))*1.3 : 0
-                    ctx.translateBy(x:20,y:23-bounce)
-                    let brown = Color(brew:0xad7658)
-                    for x:CGFloat in [-10,10] {
-                        dot(&ctx,x,-9,5.5,brown)
-                        dot(&ctx,x,-9,3,.pale)
-                    }
-                    dot(&ctx,0,0,13.5,brown)
-                    dot(&ctx,0,4,5,.cream)
-                    dot(&ctx,0,2,1.8,.roast)
-                    for x:CGFloat in [-6,6] {
-                        if sleepy {
-                            let r = CGRect(x:x-2,y:-2,width:4,height:1.6)
-                            ctx.fill(Path(roundedRect:r,cornerRadius:0.8),with:.color(.roast))
-                        } else { dot(&ctx,x,-2,1.6,.roast) }
-                        dot(&ctx,x*1.35,2,1.7,.pale)
-                        if playing {
-                            ctx.fill(Path(roundedRect:CGRect(x:x*2.4-2.5,y:-4,width:5,height:10),cornerRadius:2),with:.color(.rose))
-                        }
-                    }
-                }
-            }.frame(width:40,height:40).accessibilityHidden(true)
-        }
-    }
-}
+
 
 struct HeartPop:View {
     @State private var spread = false

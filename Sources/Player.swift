@@ -400,6 +400,7 @@ import MediaPlayer
         }
     }
     func reset() {
+        relay.reset()
         BrewSocial.shared.signedOut()
         sample = false; visitor = false; guest = false; owner = false; artistArt = [:]
         try? FileManager.default.removeItem(at:Downloads.libraryFile)
@@ -803,6 +804,13 @@ import MediaPlayer
         audio.seek(to:CMTime(seconds:target,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero) { [weak self] _ in
             Task { @MainActor in self?.seekUntil = .distantPast }
         }
+        publish()
+    }
+    let relay = PlaybackRelay()
+    func pauseForHandoff() {
+        stopBlend()
+        audio.pause()
+        playing = false
         publish()
     }
     func toggle() {

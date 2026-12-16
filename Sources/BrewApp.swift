@@ -37,8 +37,8 @@ struct Root: View {
                                 .shadow(color:Color.rose.opacity(0.24),radius:25,y:10).accessibilityHidden(true)
                             VStack(spacing:0) {
                                 Text("brew").font(.custom("BagelFatOne-Regular",size:52)).foregroundStyle(Color.rose)
-                                Text("cukees.com").font(.brew(13,"ExtraBold")).tracking(2.2).foregroundStyle(Color.latte).offset(y:-6)
-                            }.accessibilityElement(children:.combine).accessibilityLabel("Brew, cukees.com")
+                                Link("cukees.com",destination:API.root).font(.brew(13,"ExtraBold")).tracking(2.2).foregroundStyle(Color.latte).offset(y:-6)
+                            }
                             Text("Your music files, beautifully played.").font(.brew(16)).foregroundStyle(Color.pale).padding(.bottom,10)
                             VStack(spacing:0) {
                                 HStack {
@@ -73,6 +73,7 @@ struct Root: View {
                                     Text("Create a free account on cukees.com").font(.brew(15,"ExtraBold")).underline()
                                 }.foregroundStyle(Color.pale)
                                 Text("Free accounts play their own music files. Your songs stay on your devices; likes, playlists and lyrics sync.").font(.brew(12.5)).foregroundStyle(Color.latte)
+                                Link("Privacy policy",destination:API.root.appendingPathComponent("privacy")).font(.brew(13,"Bold")).foregroundStyle(Color.latte)
                             }.padding(.top,14)
                         }.multilineTextAlignment(.center).frame(maxWidth:420).padding(26)
                             .frame(maxWidth:.infinity,minHeight:geo.size.height)
@@ -104,6 +105,12 @@ struct Root: View {
             }
             guard ["home","search","liked","shuffle","lyrics"].contains(route) else { return }
             p.route = route
+        }
+        .task(id:phase == .active && p.signedIn && !p.visitor && !p.preview) {
+            if phase == .active && p.signedIn && !p.visitor && !p.preview { await p.followChanges() }
+        }
+        .task(id:phase == .active && p.signedIn && !p.visitor && !p.preview) {
+            if phase == .active && p.signedIn && !p.visitor && !p.preview { await p.relay.observe(p) }
         }
         .task(id:phase == .active && p.signedIn && !p.preview) {
             guard phase == .active, p.signedIn, !p.preview else { return }

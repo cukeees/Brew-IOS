@@ -85,7 +85,7 @@ private struct RecapPoster:View {
             HStack(alignment:.center) {
                 VStack(alignment:.leading,spacing:-4) {
                     Text("brew").font(.custom("BagelFatOne-Regular",size:30)).foregroundStyle(Color.rose)
-                    Text("cukees.com").font(.brew(10,"ExtraBold")).tracking(1.8).foregroundStyle(Color.latte)
+                    Link("cukees.com",destination:API.root).font(.brew(10,"ExtraBold")).tracking(1.8).foregroundStyle(Color.latte)
                 }
                 Spacer()
                 BrewArt.image("cup").resizable().scaledToFit().frame(width:36,height:36)
@@ -117,7 +117,7 @@ private struct RecapPoster:View {
                 stat("TOP ARTIST",data.artist)
                 stat("MOSTLY A",data.mood.isEmpty ? "music lover" : data.mood + " listener")
             }
-            Text("cukees.com").font(.brew(13,"Bold")).foregroundStyle(Color.faded).frame(maxWidth:.infinity)
+            Link("cukees.com",destination:API.root).font(.brew(13,"Bold")).foregroundStyle(Color.faded).frame(maxWidth:.infinity)
         }
         .padding(24)
         .background { RecapGlow(base:Color.roast,reach:430) }
@@ -420,7 +420,7 @@ struct BearPick:View {
                 p.sound("sparkle")
                 pick = song
             } label: {
-                MusicBear(playing:p.playing).contentShape(Rectangle())
+                Image("WelcomeBear").resizable().scaledToFit().frame(width:40,height:40).clipShape(RoundedRectangle(cornerRadius:11)).contentShape(Rectangle())
             }.accessibilityLabel("Let the bear pick a song")
             .sheet(item:$pick) { song in
                 VStack(spacing:16) {

@@ -35,6 +35,7 @@ struct AccountSettings:View {
                             Text(p.own ? "Free account · your own music" : "Member of cookie's library").font(.brew(13)).foregroundStyle(Color.latte)
                         }
                     }
+                    Link("Privacy policy",destination:API.root.appendingPathComponent("privacy"))
                     Button { sheet = .password } label: { Label("Change password",systemImage:"key") }
                     Button(role:.destructive) { sheet = .delete } label: { Label("Delete account",systemImage:"person.crop.circle.badge.xmark") }
                     Text("Your username can only be changed by cookie.").font(.brew(13)).foregroundStyle(Color.latte)

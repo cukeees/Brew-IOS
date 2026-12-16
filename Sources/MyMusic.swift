@@ -46,6 +46,7 @@ import UniformTypeIdentifiers
     @Published var problem: String?
     @Published private(set) var syncedAt: Date?
     private(set) var account = -1
+    private var changeSerial = 0
     private var soonTask: Task<Void,Never>?
     private var lastPull = Date.distantPast
 
@@ -251,10 +252,13 @@ import UniformTypeIdentifiers
 
     // ---------------- sync (text only) ----------------
     func soon() {
+        changeSerial &+= 1
         soonTask?.cancel()
         soonTask = Task { [weak self] in
-            do { try await Task.sleep(for:.seconds(8)) } catch { return }
-            _ = await self?.sync()
+            do { try await Task.sleep(for:.milliseconds(550)) } catch { return }
+            guard let self else { return }
+            while self.working { do { try await Task.sleep(for:.milliseconds(150)) } catch { return } }
+            _ = await self.sync()
         }
     }
     // Returns true when something came down that the player should show.
@@ -277,10 +281,12 @@ import UniformTypeIdentifiers
         }
     }
     private func pull() async throws -> Bool {
+        let session = account
         var changed = false
         for _ in 0..<40 {
             let after = saved.after.addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? ""
             let raw = try await API.call("/api/local?since=\(Int64(saved.since))&after=\(after)")
+            guard session == account else { throw CancellationError() }
             guard let page = try JSONSerialization.jsonObject(with:raw) as? [String:Any],
                   let rows = page["items"] as? [[String:Any]] else { throw URLError(.cannotParseResponse) }
             for row in rows {
@@ -301,6 +307,7 @@ import UniformTypeIdentifiers
             fetched += 1
             guard let got = try? await API.call("/api/local/lyrics/" + (fp.addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? fp)),
                   let obj = try? JSONSerialization.jsonObject(with:got) as? [String:Any], obj["model"] != nil else { continue }
+            guard session == account else { throw CancellationError() }
             for i in saved.items.indices where saved.items[i].fp == fp && !saved.items[i].lyrics {
                 try? got.write(to:MyMusic.lyricsFile(saved.items[i].id),options:.atomic)
                 saved.items[i].lyrics = true; saved.items[i].lyricsSent = true
@@ -338,11 +345,13 @@ import UniformTypeIdentifiers
         return true
     }
     private func push() async throws {
+        let generation = changeSerial, session = account
         let todo = Array(saved.dirty)
         var parcel = [[String:Any]](), sent = [String](), size = 0
         func flush() async throws {
             guard !parcel.isEmpty else { return }
             _ = try await API.call("/api/local",["items":parcel])
+            guard generation == changeSerial, session == account else { throw CancellationError() }
             for fp in sent {
                 saved.dirty.remove(fp)
                 if fp.hasPrefix("t:"), saved.items.contains(where: { $0.fp == fp && $0.lyrics }) {
