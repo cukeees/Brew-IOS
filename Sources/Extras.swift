@@ -159,24 +159,37 @@ struct VinylCover:View {
 
 // ---------------- what's new ----------------
 struct WhatsNew:View {
-    static let version = "0.9"
+    static let version = "1.0"
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var p:Player
     @State private var shown = false
-    private let items:[(String,String,String)] = [
-        ("person.2.wave.2.fill","Discord from your iPhone","Settings → Discord. Your song on your profile, no PC needed."),
-        ("chart.bar.fill","Charts","Library → Charts: top songs, artists and albums for a week, a month, a year or all time."),
-        ("dot.radiowaves.up.forward","Last.fm","Plays from your iPhone are scrobbled automatically."),
-        ("repeat","Practice loop","In Lyrics, press and hold a line → Practice this line. Slow it down to learn it."),
-        ("clock.fill","Nightstand","In the player: the clock button. A big calm clock with the line being sung."),
-        ("opticaldisc.fill","Vinyl","Settings → Vinyl cover. The cover spins like a record."),
-        ("laptopcomputer.and.iphone","Handoff","Paused on your PC? Home shows it. One tap continues here, same spot, same queue."),
-        ("magnifyingglass","Smarter search","Typos are forgiven, and artist + song in one search works.")
-    ]
+    // 6.0 / iOS 1.0: Brew is a player for your own music files, the same app as cukees.com.
+    private var items:[(String,String,String)] {
+        var list:[(String,String,String)] = [
+            ("folder.fill","Your music, your files","Brew plays the songs you own. Add files or whole folders from the Files app: MP3, M4A, FLAC, WAV and more."),
+            ("text.quote","Lyrics that follow along",".lrc files with the same name come along and light up line by line. Synced lyrics from your PC show up here too."),
+            ("arrow.triangle.2.circlepath","Synced, never uploaded","Likes, plays, playlists and lyrics sync with your cukees.com account. The music itself stays on your devices."),
+            ("desktopcomputer","Brew everywhere","The same Brew on Windows (cukees.com/download/windows) and in any browser at cukees.com.")
+        ]
+        if !p.own {
+            list = [("sparkles","Brew is cukees.com","One app on iPhone, Windows and the web. Sign in with your @username from now on.")] + list.suffix(1)
+        }
+        list += [
+            ("person.2.wave.2.fill","Discord from your iPhone","Settings → Discord. Your song on your profile, no PC needed."),
+            ("clock.fill","Nightstand","In the player: the clock button. A big calm clock with the line being sung."),
+            ("opticaldisc.fill","Vinyl","Settings → Vinyl cover. The cover spins like a record.")
+        ]
+        return list
+    }
     var body:some View {
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
-                Text("🐻").font(.system(size:46)).rotationEffect(.degrees(shown ? -6 : 6)).animation(.easeInOut(duration:1.1).repeatForever(),value:shown)
-                Text("Fresh in Brew").font(.custom("BagelFatOne-Regular",size:34)).foregroundStyle(Color.rose)
+                BrewArt.image("cup").resizable().scaledToFit().frame(width:58,height:58)
+                    .rotationEffect(.degrees(shown ? -5 : 5)).animation(.easeInOut(duration:1.2).repeatForever(),value:shown)
+                VStack(alignment:.leading,spacing:0) {
+                    Text("Welcome to Brew").font(.custom("BagelFatOne-Regular",size:34)).foregroundStyle(Color.rose)
+                    Text("cukees.com").font(.brew(13,"ExtraBold")).tracking(2.2).foregroundStyle(Color.latte)
+                }
                 ForEach(Array(items.enumerated()),id:\.offset) { i,item in
                     HStack(alignment:.top,spacing:13) {
                         Image(systemName:item.0).font(.system(size:16,weight:.semibold)).foregroundStyle(Color.rose)
@@ -212,7 +225,7 @@ struct WhatsNew:View {
     @Published private(set) var remote:Remote?
     private var dismissed = ""
     func check(_ p:Player) async {
-        guard p.signedIn, !p.preview, !p.sample, !p.visitor, !p.playing else { remote = nil; return }
+        guard p.signedIn, !p.preview, !p.sample, !p.visitor, !p.own, !p.playing else { remote = nil; return }
         guard let raw = try? await API.call("/api/now/mine?c=" + BrewSocial.shared.client),
               let answer = try? JSONDecoder().decode(Answer.self,from:raw) else { return }
         if let r = answer.now, p.catalog.lookup[r.id] != nil, dismissed != r.id + "\(r.at)", !(p.current?.id == r.id && abs(p.seconds - r.pos) < 20) {

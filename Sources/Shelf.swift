@@ -36,7 +36,10 @@ struct Shelf: View {
         let liked = p.songs.filter { p.likes.contains($0.id) }.sorted { p.likedAt[$0.id,default:0] > p.likedAt[$1.id,default:0] }
         return [CollectionCard(id:"liked",name:"Liked Songs",subtitle:CollectionCard.count(liked.count),tracks:liked)] + p.mixes.map { mix in
             let songs = mix.ids.compactMap { p.catalog.lookup[$0] }
-            return CollectionCard(id:"mix:"+mix.id,name:mix.name,subtitle:"Playlist · "+CollectionCard.count(songs.count),tracks:songs)
+            // the playlist's own picture (uploaded on the PC or the web) instead of its first song's cover
+            var face = songs.first
+            if let art = mix.picture, !art.isEmpty { face?.cover = art }
+            return CollectionCard(id:"mix:"+mix.id,name:mix.name,subtitle:"Playlist · "+CollectionCard.count(songs.count),tracks:songs,face:face)
         }
     }
     var recent:[Song] {
@@ -55,7 +58,7 @@ struct Shelf: View {
                         case .library: LibraryPage(category:$category,playlists:playlists,detail:$detail)
                         case .search: SearchPage(detail:$detail,recent:recent)
                         case .settings: ListeningSettings()
-                        case .upload: upload
+                        case .upload: if p.own { MyMusicPanel(big:true) } else { upload }
                         }
                     }
                 }.padding(.horizontal,16).padding(.bottom,24)
@@ -95,7 +98,7 @@ struct Shelf: View {
             .fullScreenCover(isPresented: $expanded, onDismiss: { p.showLyrics = false }) {
                 NowPlaying().environmentObject(p)
             }
-            .sheet(isPresented: $news) { WhatsNew() }
+            .sheet(isPresented: $news) { WhatsNew().environmentObject(p) }
     }
 
     private var animatedShelf: some View {
@@ -216,7 +219,7 @@ struct Shelf: View {
     }
     var header:some View {
         HStack {
-            Text(tab == .home ? greeting : tab.rawValue.capitalized).font(.brew(28,"ExtraBold")).tracking(-0.55).lineLimit(1).minimumScaleFactor(0.7)
+            Text(tab == .home ? greeting : tab == .upload && p.own ? "Your music" : tab.rawValue.capitalized).font(.brew(28,"ExtraBold")).tracking(-0.55).lineLimit(1).minimumScaleFactor(0.7)
             Spacer()
             if tab == .home || tab == .library {
                 BearPick()
@@ -236,7 +239,7 @@ struct Shelf: View {
                 } label: {
                     VStack(spacing:3) {
                         Glyph(item.rawValue).symbolEffect(.bounce,value:!reduce && tab == item).foregroundStyle(tab == item ? Color.rose : .faded)
-                        Text(item.rawValue.capitalized).font(.brew(11)).foregroundStyle(tab == item ? Color.cream : .faded)
+                        Text(item == .upload && p.own ? "Add" : item.rawValue.capitalized).font(.brew(11)).foregroundStyle(tab == item ? Color.cream : .faded)
                     }.frame(maxWidth:.infinity).frame(height:62).contentShape(Rectangle())
                     .background {
                         if item == tab {
@@ -304,7 +307,9 @@ struct Shelf: View {
         if let year = wrappedYear {
             WrappedBanner(year: year, hide: { withAnimation { hiddenYear = year } })
         }
-        if p.songs.isEmpty {
+        if p.songs.isEmpty && p.own {
+            MyMusicPanel(big: true)
+        } else if p.songs.isEmpty {
             ContentUnavailableView("Nothing brewing yet", systemImage: "music.note")
         } else {
             quickGrid
@@ -423,7 +428,7 @@ struct Shelf: View {
                     HStack {
                         Button { p.begin(queue,at:0,from:card.name) } label: { Glyph("play").foregroundStyle(Color.ink).frame(width:44,height:44).background(Color.rose,in:Circle()) }.accessibilityLabel("Play")
                         Button { p.begin(queue,at:0,from:card.name,shuffle:true) } label: { Glyph("shuffle").frame(width:44,height:44) }.accessibilityLabel("Shuffle")
-                        if !p.guest { DownloadButton(tracks:card.tracks) }
+                        if !p.guest && !p.own { DownloadButton(tracks:card.tracks) }
                     }.disabled(card.tracks.isEmpty)
                 }
             }

@@ -476,11 +476,12 @@ struct LyricView: View {
                 }
                 // Downloaded lyrics when there's no internet.
                 let data:Data
-                do { data = try await API.call("/api/lyrics/" + song.id) }
+                if let mine = MyMusic.lyrics(song.id) { data = mine }
+                else { do { data = try await API.call("/api/lyrics/" + song.id) }
                 catch {
                     guard let local = Downloads.localLyrics(song.id) else { throw error }
                     data = local
-                }
+                } }
                 let model = try JSONDecoder().decode(Lyrics?.self, from: data)?.model
                 load(model?.lines ?? [],timed:model?.synced == true)
                 status = "No saved lyrics"

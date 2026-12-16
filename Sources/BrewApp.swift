@@ -14,6 +14,9 @@ struct BrewApp: App {
 struct Root: View {
     @EnvironmentObject var p: Player
     @State private var password = ""
+    @State private var username = ""
+    @FocusState private var focus: Field?
+    private enum Field { case user, pass }
     @State private var checking = true
 
     @Environment(\.scenePhase) private var phase
@@ -32,13 +35,26 @@ struct Root: View {
                             Image("WelcomeBear").resizable().scaledToFit().frame(width:116,height:116)
                                 .clipShape(RoundedRectangle(cornerRadius:30,style:.continuous))
                                 .shadow(color:Color.rose.opacity(0.24),radius:25,y:10).accessibilityHidden(true)
-                            Text("brew").font(.custom("BagelFatOne-Regular",size:52)).foregroundStyle(Color.rose)
-                            Text("Welcome in. What are we listening to?").font(.brew(16)).foregroundStyle(Color.pale).padding(.bottom,10)
-                            HStack {
-                                Image(systemName:"lock").foregroundStyle(Color.latte)
-                                SecureField("Your Brew password",text:$password)
-                                    .textContentType(.password).submitLabel(.go).onSubmit { signIn() }
-                            }.padding().background(Color.mocha,in:RoundedRectangle(cornerRadius:18))
+                            VStack(spacing:0) {
+                                Text("brew").font(.custom("BagelFatOne-Regular",size:52)).foregroundStyle(Color.rose)
+                                Text("cukees.com").font(.brew(13,"ExtraBold")).tracking(2.2).foregroundStyle(Color.latte).offset(y:-6)
+                            }.accessibilityElement(children:.combine).accessibilityLabel("Brew, cukees.com")
+                            Text("Your music files, beautifully played.").font(.brew(16)).foregroundStyle(Color.pale).padding(.bottom,10)
+                            VStack(spacing:0) {
+                                HStack {
+                                    Image(systemName:"at").foregroundStyle(Color.latte)
+                                    TextField("Username",text:$username)
+                                        .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                                        .keyboardType(.asciiCapable).submitLabel(.next).focused($focus,equals:.user).onSubmit { focus = .pass }
+                                }.padding()
+                                Divider().overlay(Color.roast.opacity(0.6))
+                                HStack {
+                                    Image(systemName:"lock").foregroundStyle(Color.latte)
+                                    SecureField("Password",text:$password)
+                                        .textContentType(.password).submitLabel(.go).focused($focus,equals:.pass).onSubmit { signIn() }
+                                }.padding()
+                            }.background(Color.mocha,in:RoundedRectangle(cornerRadius:18))
+                            Text("Had an account before usernames? Leave the username empty.").font(.brew(12.5)).foregroundStyle(Color.latte)
                             Button(action:signIn) {
                                 Text(p.busy ? "Opening Brew…" : "Sign in").font(.brew(17,"ExtraBold")).frame(maxWidth:.infinity).padding()
                                     .background(Color.rose,in:Capsule()).foregroundStyle(Color.roast)
@@ -50,7 +66,14 @@ struct Root: View {
                                 Label("Play the sample collection",systemImage:"play.fill").font(.brew(16,"ExtraBold")).frame(maxWidth:.infinity).padding()
                                     .overlay(Capsule().stroke(Color.rose.opacity(0.42)))
                             }.foregroundStyle(Color.rose).disabled(p.busy)
-                            Text("Three instrumentals, timed lyrics and a video. No password needed. Sample sessions don’t save changes.").font(.brew(14)).foregroundStyle(Color.latte)
+                            Text("Three instrumentals, timed lyrics and a video. No account needed. Sample sessions don’t save changes.").font(.brew(14)).foregroundStyle(Color.latte)
+                            VStack(spacing:6) {
+                                Text("New to Brew?").font(.brew(15,"Bold"))
+                                Link(destination:URL(string:"https://cukees.com/#signup")!) {
+                                    Text("Create a free account on cukees.com").font(.brew(15,"ExtraBold")).underline()
+                                }.foregroundStyle(Color.pale)
+                                Text("Free accounts play their own music files. Your songs stay on your devices; likes, playlists and lyrics sync.").font(.brew(12.5)).foregroundStyle(Color.latte)
+                            }.padding(.top,14)
                         }.multilineTextAlignment(.center).frame(maxWidth:420).padding(26)
                             .frame(maxWidth:.infinity,minHeight:geo.size.height)
                     }.scrollBounceBehavior(.basedOnSize)
@@ -98,9 +121,10 @@ struct Root: View {
     }
     func signIn() {
         guard !password.isEmpty, !p.busy else { return }
-        let value = password
+        let value = password, name = username.trimmingCharacters(in:.whitespaces).lowercased()
         password = ""
-        Task { await p.refresh(password: value) }
+        focus = nil
+        Task { await p.refresh(password: value, username: name.isEmpty ? nil : name) }
     }
 }
 

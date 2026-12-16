@@ -35,7 +35,7 @@ struct Song: Identifiable, Decodable {
         }
      }
     let id, akey: String
-    let cover: String?
+    var cover: String?   // (var: a playlist's own picture is shown through its first song)
     let m: Meta
     let addedAt: Double?
     var updated: Double? = nil
@@ -82,7 +82,7 @@ struct Song: Identifiable, Decodable {
     func pictured(_ key:String) -> Song {
         Song(id:id,akey:akey,cover:key,m:m,addedAt:addedAt,updated:updated,video:video,hasLyrics:hasLyrics)
     }
-    var art: URL? { cover.map { API.root.appendingPathComponent("m/c/" + $0 + ".t") } }
+    var art: URL? { cover.map { BrewFiles.coverURL($0,large:false) ?? API.root.appendingPathComponent("m/c/" + $0 + ".t") } }
 }
 // Versions (0.7.1), like the web: "Burner (v1.2)" and "Burner [Sonic Master]" by the same main artist are one song.
 extension Song {
@@ -108,7 +108,22 @@ struct VersionGroup {
     let members:[Song]
 }
 
-struct Mix: Decodable, Identifiable { let id, name: String; let ids: [String] }
+// cover: the picture chosen for the playlist on the PC or the web (6.0 fix). The PC keeps it in data.coverId, which wins.
+struct Mix: Decodable, Identifiable {
+    let id, name: String; let ids: [String]; var cover: String? = nil; var coverId: String? = nil
+    var picture: String? { coverId ?? cover }
+    init(id:String,name:String,ids:[String],cover:String? = nil) { self.id = id; self.name = name; self.ids = ids; self.cover = cover }
+    private enum Keys: String, CodingKey { case id, name, ids, cover, data, coverId }
+    // Careful: a playlist with an odd extra field must never stop the whole library from loading.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy:Keys.self)
+        id = try c.decode(String.self,forKey:.id)
+        name = (try? c.decode(String.self,forKey:.name)) ?? "Playlist"
+        ids = (try? c.decode([String].self,forKey:.ids)) ?? []
+        cover = try? c.decode(String.self,forKey:.cover)
+        if let extra = try? c.nestedContainer(keyedBy:Keys.self,forKey:.data) { coverId = try? extra.decode(String.self,forKey:.coverId) }
+    }
+}
 // Pictures chosen on the web: ["juicewrld", {"avatarId": "…"}] for artists, "album:<album>|<artist>" for albums.
 struct ArtistArt: Decodable {
     let key: String
@@ -121,7 +136,11 @@ struct ArtistArt: Decodable {
     }
 }
 struct Library: Decodable {
-    struct Account: Decodable { let name: String; let kind: String?; let id:Int?; var sample:Bool? = nil; var visit:Bool? = nil }
+    struct Account: Decodable {
+        let name: String; let kind: String?; let id:Int?; var sample:Bool? = nil; var visit:Bool? = nil
+        // 6.0: the @username you sign in with, and own = your own music files (no access to cookie's library)
+        var username:String? = nil; var own:Bool? = nil; var testflight:String? = nil
+    }
     let me: Account?
     struct Status: Decodable {
         let id: String
@@ -167,11 +186,12 @@ struct Lyrics: Decodable {
 }
 enum API {
     static let root = URL(string: "https://cukees.com")!
-    static func call(_ path: String, _ body: [String:Any]? = nil) async throws -> Data {
+    static func call(_ path: String, _ body: [String:Any]? = nil, method: String? = nil) async throws -> Data {
         var req = URLRequest(url: URL(string:path,relativeTo:root)!.absoluteURL)
         req.cachePolicy = .reloadIgnoringLocalCacheData
+        if let method { req.httpMethod = method; req.setValue("1", forHTTPHeaderField:"X-Brew") }
         if let body {
-            req.httpMethod = "POST"
+            req.httpMethod = method ?? "POST"
             req.setValue("1", forHTTPHeaderField:"X-Brew")
             req.setValue("application/json", forHTTPHeaderField:"Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject:body)
@@ -179,7 +199,11 @@ enum API {
         let (data,response) = try await URLSession.shared.data(for:req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200...299).contains(status) else {
-            throw NSError(domain:"Brew",code:status,userInfo:[NSLocalizedDescriptionKey:status == 401 ? "Please check your Brew password or sign in again." : "Brew returned HTTP \(status). Try again."])
+            // 6.0: say what cukees.com said ("Wrong username or password.", "Too many tries…") when it says something
+            let said = (try? JSONSerialization.jsonObject(with:data) as? [String:Any])?["error"] as? String
+            let text = said.flatMap { $0.isEmpty || $0.count > 200 ? nil : $0 }
+                ?? (status == 401 ? "Please check your username and password, or sign in again." : "Brew returned HTTP \(status). Try again.")
+            throw NSError(domain:"Brew",code:status,userInfo:[NSLocalizedDescriptionKey:text])
         }
         return data
     }

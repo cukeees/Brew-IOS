@@ -20,18 +20,11 @@ Built on 0.8.0 (15 December 2026). No website change is needed: this uses what c
 - **Search forgives typos** and finds songs when the words are spread over title and artist ("wrld lucid").
 - **Albums → Oldest first** in the album order menu.
 
-## One-time Discord setup (about 10 minutes)
+## Discord for TestFlight
 
-Without these steps Brew still builds and works; Settings just says Discord isn't in this build.
+The private iOS folder contains the device SDK archive and application ID 1582530218105774205. Keep the SDK ZIP next to discord_sdk.py. No GitHub release is required. Check that Discord Public Client is on and OAuth2 redirects include `discord-1582530218105774205:/authorize/callback`. Never add the client secret.
 
-1. Open https://discord.com/developers/applications and choose the Brew application (the same Application ID Brew for Windows uses).
-2. Left menu → **Discord Social SDK** → **Getting Started**. Fill in the short form to turn the Social SDK on.
-3. Left menu → **OAuth2**. Under **Redirects** add `discord-YOUR_APP_ID:/authorize/callback` (your number in place of YOUR_APP_ID). Turn on **Public Client**. Save.
-4. **Discord Social SDK → Downloads**: download the iOS / Apple package (a .zip). Don't unzip it.
-5. GitHub → your **Brew-IOS** repo → **Releases** → **Draft a new release** → tag `discord-sdk` (type it and choose "Create new tag") → title "Discord SDK" → drag the .zip into the attachments box → **Publish release**. The repo is private, so the release is too.
-6. In the repo, open **DISCORD_APP_ID.txt** → pencil → put your Application ID on the last line → Commit.
-
-The workflows download the SDK from that release on every run (`discord_sdk.py`). Nothing big is committed to the repo.
+The TestFlight workflow checks the archive and applies it to BrewRelease.yml. A missing SDK stops this build. The iPhone simulator preview skips Discord because the framework targets physical phones. Verify the real connection on an iPhone after installing the new build.
 
 ## Build for yourself without Apple review
 

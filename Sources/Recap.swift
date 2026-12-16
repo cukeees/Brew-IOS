@@ -83,7 +83,10 @@ private struct RecapPoster:View {
     var body:some View {
         VStack(alignment:.leading,spacing:20) {
             HStack(alignment:.center) {
-                Text("brew").font(.custom("BagelFatOne-Regular",size:30)).foregroundStyle(Color.rose)
+                VStack(alignment:.leading,spacing:-4) {
+                    Text("brew").font(.custom("BagelFatOne-Regular",size:30)).foregroundStyle(Color.rose)
+                    Text("cukees.com").font(.brew(10,"ExtraBold")).tracking(1.8).foregroundStyle(Color.latte)
+                }
                 Spacer()
                 BrewArt.image("cup").resizable().scaledToFit().frame(width:36,height:36)
             }

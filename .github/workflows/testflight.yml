@@ -37,20 +37,16 @@ jobs:
           set -euo pipefail
           test -d /Applications/Xcode_26.3.app/Contents/Developer
           echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
-      - name: Fetch Discord SDK (optional)
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Check bundled Discord iPhone SDK
         run: |
-          if gh release download discord-sdk -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/discord-sdk" 2>/dev/null; then
-            python3 discord_sdk.py fetch "$RUNNER_TEMP/discord-sdk"
-          else
-            echo "::notice::No GitHub release named discord-sdk. Building without Discord."
-          fi
+          set -euo pipefail
+          test -s discord_partner_sdk.framework.zip || { echo "::error::Missing discord_partner_sdk.framework.zip at repository root"; exit 1; }
+          unzip -tq discord_partner_sdk.framework.zip
       - name: Prepare Brew
         run: |
           set -euo pipefail
           xcodebuild -version
-          xcrun swiftc -swift-version 5 Sources/Library.swift Sources/Listening.swift Tests/ListeningTests.swift -o "$RUNNER_TEMP/brew-tests"
+          xcrun swiftc -swift-version 5 Sources/Library.swift Sources/Listening.swift Sources/BrewFiles.swift Tests/ListeningTests.swift -o "$RUNNER_TEMP/brew-tests"
           "$RUNNER_TEMP/brew-tests"
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           mkdir -p "$RUNNER_TEMP/brew"

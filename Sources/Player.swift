@@ -14,6 +14,10 @@ import MediaPlayer
     @Published var visitor = false
     // The owner's account: Last.fm scrobbling (the website holds the owner's Last.fm login).
     @Published private(set) var owner = false
+    // 6.0: an account with its own music files on this iPhone (MyMusic) instead of cookie's library
+    @Published private(set) var own = false
+    @Published private(set) var username: String?
+    @Published private(set) var testflight: String?
     @Published var recent = [String:Double]()
     @Published var plays = [String:Int]()
     @Published var likedAt = [String:Double]()
@@ -265,14 +269,15 @@ import MediaPlayer
         current = tracks[at]
         publish()
     }
-    func refresh(password:String? = nil, taste:Bool = false) async {
+    func refresh(password:String? = nil, username:String? = nil, taste:Bool = false) async {
         if preview { return }
         guard !busy else { return }
         busy = true
         defer { busy = false }
         do {
             if taste { _ = try await API.call("/api/taste",[:]) }
-            else if let password { _ = try await API.call("/api/enter",["password":password,"device":"Brew iOS"]) }
+            else if let password, let username { _ = try await API.call("/api/login",["username":username,"password":password,"device":"Brew iOS"]) }
+            else if let password { _ = try await API.call("/api/enter",["password":password,"device":"Brew iOS"]) }   // accounts from before usernames
             let raw = try await API.call("/api/library?view=phone")
             let data = try JSONDecoder().decode(Library.self,from:raw)
             if data.me?.kind == "owner" { try? raw.write(to:Downloads.libraryFile,options:.atomic) }
@@ -287,6 +292,13 @@ import MediaPlayer
             let expired = (error as NSError).code == 401
             if expired { reset(); if password != nil || taste { message = error.localizedDescription }; return }
             // No internet: open the library Brew kept from last time, so downloads still play.
+            // Your own music is on this iPhone: it opens without internet too (sync catches up later).
+            if !taste, password == nil, !signedIn, let mine = UserDefaults.standard.dictionary(forKey:"brewOwnAccount"),
+               let id = mine["id"] as? Int {
+                openOwn(id:id,name:mine["name"] as? String ?? "Brew",username:mine["username"] as? String)
+                Downloads.shared.offline = true
+                return
+            }
             if !taste, password == nil, !signedIn, let raw = try? Data(contentsOf:Downloads.libraryFile),
                let data = try? JSONDecoder().decode(Library.self,from:raw), data.me?.kind == "owner" {
                 Downloads.shared.offline = true
@@ -299,6 +311,16 @@ import MediaPlayer
         }
     }
     private func install(_ data:Library) {
+            if data.me?.own == true, let id = data.me?.id {
+                testflight = data.me?.testflight
+                UserDefaults.standard.set(["id":id,"name":data.me?.name ?? "Brew","username":data.me?.username ?? ""],forKey:"brewOwnAccount")
+                openOwn(id:id,name:data.me?.name ?? "Brew",username:data.me?.username)
+                Task { if await MyMusic.shared.sync(force:true) { self.applyOwn() } }
+                return
+            }
+            UserDefaults.standard.removeObject(forKey:"brewOwnAccount")
+            own = false
+            username = data.me?.username; testflight = data.me?.testflight
             mobileVideos = Set(data.vm ?? [])
             var pics = [String:String]()
             for row in data.artists ?? [] { if let pic = row.avatar, !row.key.isEmpty { pics[row.key] = pic } }
@@ -323,6 +345,31 @@ import MediaPlayer
             signedIn = true
             widgetsRecent()
     }
+    // 6.0: your own files (MyMusic) as the library. Likes, plays and playlists come from your synced marks.
+    private func openOwn(id:Int,name:String,username:String?) {
+        own = true; owner = false; guest = false; sample = false; visitor = false
+        accountID = id; self.name = name; self.username = (username ?? "").isEmpty ? nil : username
+        artistArt = [:]; mobileVideos = []
+        MyMusic.shared.open(id)
+        applyOwn()
+        signedIn = true
+        widgetsRecent()
+    }
+    func applyOwn() {
+        guard own else { return }
+        let mine = MyMusic.shared
+        let fresh = mine.songs
+        if fresh.map(\.id) != songs.map(\.id) || fresh.map(\.hasLyrics) != songs.map(\.hasLyrics) { installTracks(fresh) }
+        var dates = [String:Double](), counts = [String:Int](), hearts = [String:Double](), liked = Set<String>()
+        for song in songs {
+            let m = mine.mark(song.id)
+            if m.lp > 0 { dates[song.id] = m.lp }
+            if m.pc > 0 { counts[song.id] = m.pc }
+            if m.lk { liked.insert(song.id); hearts[song.id] = m.la }
+        }
+        recent = dates; plays = counts; likedAt = hearts; likes = liked
+        mixes = mine.mixes
+    }
     // Home Screen widgets: what's playing and the last songs you heard.
     func widgets() {
         guard !preview else { return }
@@ -342,7 +389,7 @@ import MediaPlayer
         UserDefaults.standard.set(Array(saved.suffix(500)),forKey:playsKey)
     }
     private func sendSavedPlays() async {
-        guard signedIn, !visitor, accountID != nil else { return }
+        guard signedIn, !visitor, !own, accountID != nil else { return }
         let expected = session
         guard let saved = UserDefaults.standard.array(forKey:playsKey) as? [[Any]], !saved.isEmpty else { return }
         UserDefaults.standard.removeObject(forKey:playsKey)
@@ -362,6 +409,8 @@ import MediaPlayer
         stopBlend()
         liveLines = []; liveSong = nil; liveFetch?.cancel(); lockLine = nil
         sleepTimer(nil); accountID = nil
+        own = false; username = nil; testflight = nil
+        MyMusic.shared.close(); UserDefaults.standard.removeObject(forKey:"brewOwnAccount")
         session = UUID(); changeCursor = 0; showLyrics = false; route = nil
         signedIn = false
         mobileVideos.removeAll()
@@ -386,7 +435,8 @@ import MediaPlayer
         guard pending.insert(id).inserted else { return }
         defer { pending.remove(id) }
         do {
-            if !preview { _ = try await API.call("/api/like",["id":id,"on":on]) }
+            if own && MyMusic.isLocal(id) { MyMusic.shared.like(id,on) }
+            else if !preview { _ = try await API.call("/api/like",["id":id,"on":on]) }
             guard session == owner else { return }
             if on { celebration += 1; sound("pop"); likes.insert(id); likedAt[id] = Date().timeIntervalSince1970 * 1000 } else { likes.remove(id) }
         } catch { message = error.localizedDescription }
@@ -493,7 +543,10 @@ import MediaPlayer
                 url = API.root.appendingPathComponent("m/" + queue[i].akey)
             }
             let asset:AVURLAsset
-            if !preview, let local = Downloads.shared.file(queue[i].id) {
+            if !preview, let mine = MyMusic.shared.file(queue[i].id) {
+                // Your own music file on this iPhone.
+                asset = AVURLAsset(url:mine)
+            } else if !preview, let local = Downloads.shared.file(queue[i].id) {
                 // Downloaded: play the file on the iPhone (works with no internet).
                 var options = [String:Any]()
                 if let mime = local.mime, mime.hasPrefix("audio/") { options[AVURLAssetOverrideMIMETypeKey] = mime }
@@ -554,7 +607,8 @@ import MediaPlayer
             let now = Date().timeIntervalSince1970 * 1000
             recent[id] = now; plays[id,default:0] += 1
             widgetsRecent()
-            if !preview && !visitor {
+            if own && MyMusic.isLocal(id) { MyMusic.shared.played(id,at:now) }
+            else if !preview && !visitor {
                 let expected = session
                 Task {
                     guard self.session == expected else { return }
@@ -669,7 +723,7 @@ import MediaPlayer
         let id = song.id
         beatFetch = Task { [weak self] in
             var data = Downloads.shared.localBass(id)
-            if data == nil { data = try? await API.call("/api/bass/" + id) }
+            if data == nil && !MyMusic.isLocal(id) { data = try? await API.call("/api/bass/" + id) }
             guard let data, !Task.isCancelled,
                   let json = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
                   let text = json["d"] as? String, let raw = Data(base64Encoded:text) else { return }
@@ -688,7 +742,7 @@ import MediaPlayer
         guard !preview, song.hasLyrics == true else { return }
         let id = song.id
         liveFetch = Task { [weak self] in
-            var fetched = try? await API.call("/api/lyrics/" + id)
+            var fetched = MyMusic.isLocal(id) ? MyMusic.lyrics(id) : try? await API.call("/api/lyrics/" + id)
             if fetched == nil { fetched = Downloads.localLyrics(id) }
             guard let data = fetched,
                   let model = (try? JSONDecoder().decode(Lyrics.self,from:data))?.model,
@@ -788,6 +842,7 @@ extension Player {
         do {
             let mix:Mix
             if preview { mix = Mix(id:UUID().uuidString,name:title,ids:tracks) }
+            else if own { mix = MyMusic.shared.newList(title,ids:tracks) }
             else {
                 let data = try await API.call("/api/playlists",["name":title,"ids":tracks])
                 mix = try JSONDecoder().decode(Mix.self,from:data)

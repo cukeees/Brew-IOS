@@ -54,6 +54,18 @@ import Foundation
         precondition(BrewFind.rank(words,"beyonce") { $0 } == ["Beyoncé Halo"])
         precondition(BrewFind.rank(words,"bear") { $0 }.isEmpty)
         precondition(BrewFind.rank(words,"Cookie") { $0 } == ["Cookie Song cookie"])
-        print("Brew album, calendar, recap, charts and search checks passed")
+        // 6.0: own files match the PC by fingerprint (values computed by Brew/app/js/account.js)
+        precondition(BrewFiles.fingerprint(title:"Lucid Dreams",artist:"Juice WRLD") == "t:7ba6fb8be02ad3b3")
+        precondition(BrewFiles.fingerprint(title:"Café (v1.2)",artist:"Beyoncé") == "t:58450e4cc2e009c4")
+        precondition(BrewFiles.fingerprint(title:"嘘 🔥 Song",artist:"アーティスト") == "t:fa64b7fabdc908b2")
+        let lrc = BrewFiles.lyricModel("[ar:Simo]\n[00:01.50]First line\n[00:04.00]<00:04.00>Second <00:04.50>line\n")
+        precondition(((lrc?["model"] as? [String:Any])?["lines"] as? [[String:Any]])?.count == 2)
+        precondition(BrewFiles.parseFileName("03 - Simo - Pink Skies.mp3",knownArtist:"").title == "Pink Skies")
+        // playlist pictures: data.coverId (PC) wins over cover; odd data never breaks decoding
+        let mixes = try JSONDecoder().decode([Mix].self,from:Data(#"[{"id":"a","name":"A","ids":[],"cover":"c1","data":{"coverId":"c2"}},{"id":"b","name":"B","ids":[],"cover":"c3","data":"x"}]"#.utf8))
+        precondition(mixes[0].picture == "c2" && mixes[1].picture == "c3")
+        let own = try JSONDecoder().decode(Library.self,from:Data(#"{"me":{"id":7,"name":"Zed","username":"zed","kind":"listener","sample":true,"own":true},"tracks":[],"playlists":[],"state":[]}"#.utf8))
+        precondition(own.me?.own == true && own.me?.username == "zed")
+        print("Brew album, calendar, recap, charts, search, files and fingerprint checks passed")
     }
 }

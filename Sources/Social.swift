@@ -38,7 +38,7 @@ import Foundation
             started = Date().timeIntervalSince1970 - p.seconds
         }
         if let heard { lastHeard = heard }
-        let account = !p.visitor && !p.sample
+        let account = !p.visitor && !p.sample && !p.own   // own files aren't on cukees.com: no server now-playing/Last.fm by id
         if account && p.owner { lastfm(p,t,heard:heard) }
         if account { reportNow(p,t) }
         DiscordLink.shared.show(p.visitor ? nil : p)

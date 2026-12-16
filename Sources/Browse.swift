@@ -71,7 +71,7 @@ struct LibraryPage:View {
     var body:some View {
         ScrollView(.horizontal,showsIndicators:false) {
             HStack(spacing:8) {
-                ForEach((p.guest ? ["Playlists","Albums","Artists","Songs"] : ["Playlists","Albums","Artists","Songs","Downloads"]) + (p.sample ? [] : ["Charts"]),id:\.self) { name in
+                ForEach((p.guest || p.own ? ["Playlists","Albums","Artists","Songs"] : ["Playlists","Albums","Artists","Songs","Downloads"]) + (p.sample || p.own ? [] : ["Charts"]),id:\.self) { name in
                     Button(name) { category = name }.font(.brew(14)).padding(.horizontal,14).frame(height:34)
                         .foregroundStyle(category == name ? Color.ink : .latte).background(category == name ? Color.rose : .mocha,in:Capsule())
                 }

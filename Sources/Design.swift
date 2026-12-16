@@ -115,11 +115,14 @@ struct Heart: View {
 struct SongMenu: View {
     @EnvironmentObject var p:Player
     let song:Song
+    @State private var removing = false
     var body: some View {
         Menu {
             Button("Play next", systemImage:"text.insert") { p.playNext(song) }
             Button("Add to queue",systemImage:"text.append") { p.append(song); p.note("Added to queue") }
-            if !p.guest && Downloads.shared.has(song.id) {
+            if MyMusic.isLocal(song.id) {
+                Button("Remove from Brew",systemImage:"trash",role:.destructive) { removing = true }
+            } else if !p.guest && Downloads.shared.has(song.id) {
                 Button("Remove download",systemImage:"trash") { Downloads.shared.remove([song]) }
             } else if !p.guest {
                 Button("Download",systemImage:"arrow.down.circle") { Downloads.shared.download([song]) }
@@ -129,6 +132,9 @@ struct SongMenu: View {
                 Button("Make this the main version",systemImage:"checkmark.circle") { p.makeMain(song) }
             }
         } label: { Glyph("more").frame(width:44,height:44).contentShape(Rectangle()) }.accessibilityLabel("More for "+song.title)
+        .confirmationDialog("Remove \u{201C}\(song.title)\u{201D} from Brew?",isPresented:$removing,titleVisibility:.visible) {
+            Button("Remove",role:.destructive) { p.removeOwn([song.id]) }
+        } message: { Text("Only Brew's copy on this iPhone goes. The original file in the Files app stays.") }
     }
 }
 

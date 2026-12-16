@@ -1,0 +1,432 @@
+import Foundation
+import AVFoundation
+import UIKit
+import ImageIO
+import UniformTypeIdentifiers
+
+// 6.0: Brew is a player for your own music files.
+// Accounts without access to cookie's library keep their songs on this iPhone (copied in from the Files app).
+// Only text goes through cukees.com (/api/local): likes, plays, playlists and lyric files. Never the audio.
+// A song is matched across devices by its title + artist ("fingerprint"), worked out exactly like Brew on the PC.
+@MainActor final class MyMusic: ObservableObject {
+    static let shared = MyMusic()
+
+    struct Item: Codable {
+        var id: String          // "f:<uuid>"
+        var file: String        // file name in Brew Music/files
+        var origin: String      // the file's own name, for matching lyric files
+        var title: String
+        var artist: String
+        var album: String
+        var duration: Double
+        var cover: String?      // "l_<uuid>", saved in Brew Music/covers
+        var added: Double
+        var bytes: Int64
+        var lyrics: Bool        // a lyric file is on this iPhone
+        var lyricsSent: Bool    // …and has gone to your account
+        var fp: String
+    }
+    struct Mark: Codable { var lk = false; var la = 0.0; var pc = 0; var lp = 0.0 }
+    struct PlaylistEntry: Codable { var id: String; var name: String; var fps: [String]; var at: Double; var made: Double }
+    struct Saved: Codable {
+        var items = [Item]()
+        var marks = [String:Mark]()       // by fingerprint
+        var lists = [PlaylistEntry]()
+        var gone = [String:Double]()      // deleted playlists (id → when), until the delete has been sent
+        var dirty = Set<String>()         // what still has to go up: "t:…" or "pl:<id>"
+        var remote = [String:String]()    // the last data the server had for a fingerprint (keeps what other Brews wrote, like offsets)
+        var lyr = Set<String>()           // fingerprints with a lyric file in your account
+        var since = 0.0
+        var after = ""
+    }
+
+    @Published private(set) var saved = Saved()
+    @Published private(set) var working = false
+    @Published private(set) var importing = ""
+    @Published var problem: String?
+    @Published private(set) var syncedAt: Date?
+    private(set) var account = -1
+    private var soonTask: Task<Void,Never>?
+    private var lastPull = Date.distantPast
+
+    // ---------------- where things live (BrewFiles.swift) ----------------
+    nonisolated static var folder: URL { BrewFiles.folder }
+    nonisolated static func isLocal(_ id:String) -> Bool { BrewFiles.isLocal(id) }
+    nonisolated static func coverURL(_ key:String,large:Bool) -> URL? { BrewFiles.coverURL(key,large:large) }
+    nonisolated static func lyricsFile(_ id:String) -> URL { BrewFiles.lyricsFile(id) }
+    nonisolated static func lyrics(_ id:String) -> Data? { BrewFiles.lyrics(id) }
+    nonisolated static func nrm(_ s:String) -> String { BrewFiles.nrm(s) }
+    nonisolated static func fingerprint(title:String,artist:String) -> String { BrewFiles.fingerprint(title:title,artist:artist) }
+    nonisolated static func parseFileName(_ name:String,knownArtist:String) -> (title:String?,artist:String?) { BrewFiles.parseFileName(name,knownArtist:knownArtist) }
+    nonisolated static func lyricModel(_ text:String) -> [String:Any]? { BrewFiles.lyricModel(text) }
+    nonisolated static func number(_ v:Any?) -> Double { BrewFiles.number(v) }
+    private var indexFile: URL { MyMusic.folder.appendingPathComponent("library-\(account).json") }
+    func file(_ id:String) -> URL? {
+        guard MyMusic.isLocal(id), let item = saved.items.first(where: { $0.id == id }) else { return nil }
+        let url = MyMusic.folder.appendingPathComponent("files/" + item.file)
+        return FileManager.default.fileExists(atPath:url.path) ? url : nil
+    }
+    var count: Int { saved.items.count }
+    var bytes: Int64 { saved.items.reduce(0) { $0 + $1.bytes } }
+
+    func open(_ id:Int) {
+        guard id != account else { return }
+        account = id
+        saved = (try? Data(contentsOf:indexFile)).flatMap { try? JSONDecoder().decode(Saved.self,from:$0) } ?? Saved()
+        syncedAt = nil; lastPull = .distantPast; problem = nil
+    }
+    func close() { soonTask?.cancel(); account = -1; saved = Saved(); syncedAt = nil }
+    private func store() {
+        guard account >= 0, let data = try? JSONEncoder().encode(saved) else { return }
+        try? data.write(to:indexFile,options:.atomic)
+    }
+
+    // ---------------- what the player shows ----------------
+    var songs: [Song] {
+        saved.items.map { item in
+            var meta = Song.Meta(title:item.title,artist:item.artist,album:item.album.isEmpty ? nil : item.album,lyricsOffset:nil)
+            meta.duration = item.duration > 0 ? item.duration : nil
+            var song = Song(id:item.id,akey:"",cover:item.cover,m:meta,addedAt:item.added)
+            song.hasLyrics = item.lyrics
+            return song
+        }
+    }
+    private var idsByFp: [String:[String]] {
+        var out = [String:[String]]()
+        for item in saved.items { out[item.fp,default:[]].append(item.id) }
+        return out
+    }
+    var mixes: [Mix] {
+        let map = idsByFp
+        return saved.lists.map { list in Mix(id:list.id,name:list.name,ids:list.fps.compactMap { map[$0]?.first }) }
+    }
+    func fp(of id:String) -> String? { saved.items.first { $0.id == id }?.fp }
+    func mark(_ id:String) -> Mark { fp(of:id).flatMap { saved.marks[$0] } ?? Mark() }
+
+    // ---------------- changes made on this iPhone ----------------
+    func like(_ id:String,_ on:Bool) {
+        guard let fp = fp(of:id) else { return }
+        var m = saved.marks[fp] ?? Mark()
+        m.lk = on; m.la = MyMusic.now
+        saved.marks[fp] = m; saved.dirty.insert(fp); store(); soon()
+    }
+    func played(_ id:String,at:Double) {
+        guard let fp = fp(of:id) else { return }
+        var m = saved.marks[fp] ?? Mark()
+        m.pc += 1; m.lp = max(m.lp,at)
+        saved.marks[fp] = m; saved.dirty.insert(fp); store(); soon()
+    }
+    func newList(_ name:String,ids:[String]) -> Mix {
+        let id = "i" + UUID().uuidString.replacingOccurrences(of:"-",with:"").prefix(15).lowercased()
+        let fps = ids.compactMap { fp(of:$0) }
+        saved.lists.append(PlaylistEntry(id:id,name:name,fps:fps,at:MyMusic.now,made:MyMusic.now))
+        saved.dirty.insert("pl:" + id); store(); soon()
+        return Mix(id:id,name:name,ids:ids)
+    }
+    func deleteList(_ id:String) {
+        saved.lists.removeAll { $0.id == id }
+        saved.gone[id] = MyMusic.now
+        saved.dirty.insert("pl:" + id); store(); soon()
+    }
+    // Removes the copy Brew keeps (the original in the Files app is not touched).
+    func remove(_ ids:Set<String>) {
+        for item in saved.items where ids.contains(item.id) { wipe(item) }
+        saved.items.removeAll { ids.contains($0.id) }
+        store()
+    }
+    func removeAll() {
+        for item in saved.items { wipe(item) }
+        saved.items.removeAll()
+        store()
+    }
+    private func wipe(_ item:Item) {
+        let fm = FileManager.default
+        try? fm.removeItem(at:MyMusic.folder.appendingPathComponent("files/" + item.file))
+        try? fm.removeItem(at:MyMusic.lyricsFile(item.id))
+        if let key = item.cover, !saved.items.contains(where: { $0.cover == key && $0.id != item.id }) {
+            for large in [true,false] { try? fm.removeItem(at:MyMusic.folder.appendingPathComponent("covers/" + Downloads.safe(key) + (large ? ".jpg" : ".t.jpg"))) }
+        }
+    }
+
+    // ---------------- adding files ----------------
+    static let audioTypes: Set<String> = ["mp3","m4a","aac","wav","aif","aiff","aifc","flac","alac","caf","mp4","m4b","3gp","amr"]
+    static let lyricTypes: Set<String> = ["lrc","txt"]
+    static var pickerTypes: [UTType] {
+        let base: [UTType] = [.audio,.folder,.plainText]
+        return base + ["lrc","flac","m4a"].compactMap { UTType(filenameExtension:$0) }
+    }
+    struct Report { var added = 0, same = 0, failed = 0, lyrics = 0 }
+
+    // urls come from the Files picker: single files and/or folders (looked through, sub-folders too).
+    func add(_ urls:[URL]) async -> Report {
+        var report = Report()
+        guard account >= 0, !working else { return report }
+        working = true
+        defer { working = false; importing = ""; store() }
+        var scoped = [URL]()
+        for url in urls where url.startAccessingSecurityScopedResource() { scoped.append(url) }
+        defer { for url in scoped { url.stopAccessingSecurityScopedResource() } }
+        var audio = [URL](), lyrics = [URL]()
+        for url in urls {
+            if (try? url.resourceValues(forKeys:[.isDirectoryKey]))?.isDirectory == true {
+                let walk = FileManager.default.enumerator(at:url,includingPropertiesForKeys:[.isRegularFileKey],options:[.skipsHiddenFiles])
+                while let child = walk?.nextObject() as? URL {
+                    let ext = child.pathExtension.lowercased()
+                    if MyMusic.audioTypes.contains(ext) { audio.append(child) } else if MyMusic.lyricTypes.contains(ext) { lyrics.append(child) }
+                }
+            } else {
+                let ext = url.pathExtension.lowercased()
+                if MyMusic.lyricTypes.contains(ext) { lyrics.append(url) } else { audio.append(url) }
+            }
+        }
+        for (n,url) in audio.enumerated() {
+            importing = "Adding \(n + 1) of \(audio.count)…"
+            switch await addSong(url) {
+            case .added: report.added += 1
+            case .same: report.same += 1
+            case .failed: report.failed += 1
+            }
+            await Task.yield()
+        }
+        for url in lyrics where attach(url) { report.lyrics += 1 }
+        if report.added > 0 || report.lyrics > 0 { soon() }
+        return report
+    }
+    private enum Outcome { case added, same, failed }
+    private func addSong(_ url:URL) async -> Outcome {
+        let ext = url.pathExtension.lowercased().isEmpty ? "m4a" : url.pathExtension.lowercased()
+        let size = Int64((try? url.resourceValues(forKeys:[.fileSizeKey]))?.fileSize ?? 0)
+        let origin = url.lastPathComponent
+        if saved.items.contains(where: { $0.origin == origin && $0.bytes == size }) { return .same }
+        let uuid = UUID().uuidString.lowercased()
+        let id = "f:" + uuid
+        let name = Downloads.safe(id) + "." + ext
+        let target = MyMusic.folder.appendingPathComponent("files/" + name)
+        do {
+            // Files can live in iCloud Drive: NSFileCoordinator downloads them first. Copying runs off the main thread.
+            try await Task.detached(priority:.userInitiated) {
+                var failure: Error?
+                var coordinated: NSError?
+                NSFileCoordinator().coordinate(readingItemAt:url,options:[],error:&coordinated) { real in
+                    do { try? FileManager.default.removeItem(at:target); try FileManager.default.copyItem(at:real,to:target) }
+                    catch { failure = error }
+                }
+                if let e = failure { throw e }
+                if let e = coordinated { throw e }
+            }.value
+        } catch { return .failed }
+        let tags = await MyMusic.readTags(target)
+        guard tags.playable else { try? FileManager.default.removeItem(at:target); return .failed }
+        let guess = MyMusic.parseFileName(origin,knownArtist:tags.artist ?? "")
+        let artist = tags.artist ?? guess.artist ?? "Unknown artist"
+        let title = tags.title ?? guess.title ?? "Untitled"
+        var cover: String?
+        if let art = tags.art {
+            let key = "l_" + uuid.replacingOccurrences(of:"-",with:"")
+            if await MyMusic.saveCover(art,key:key) { cover = key }
+        }
+        let fp = MyMusic.fingerprint(title:title,artist:artist)
+        let item = Item(id:id,file:name,origin:origin,title:title,artist:artist,album:tags.album ?? "",duration:tags.duration,
+                        cover:cover,added:MyMusic.now,bytes:size,lyrics:false,lyricsSent:false,fp:fp)
+        saved.items.append(item)
+        saved.dirty.insert(fp)
+        return .added
+    }
+    // A lyric file (.lrc or .txt) goes with the song of the same file name, or the same title.
+    private func attach(_ url:URL) -> Bool {
+        guard let text = (try? String(contentsOf:url,encoding:.utf8)) ?? (try? String(contentsOf:url,encoding:.isoLatin1)),
+              let model = MyMusic.lyricModel(text) else { return false }
+        let base = MyMusic.nrm(url.deletingPathExtension().lastPathComponent
+            .replacingOccurrences(of:#"(?i)[-_ (]*\b(lyrics?|synced|sync|karaoke|lrc)\b[-_ )]*"#,with:" ",options:.regularExpression))
+        guard !base.isEmpty else { return false }
+        guard let i = saved.items.firstIndex(where: { MyMusic.nrm(($0.origin as NSString).deletingPathExtension) == base })
+                ?? saved.items.firstIndex(where: { MyMusic.nrm($0.title) == base || MyMusic.nrm($0.artist + $0.title) == base || MyMusic.nrm($0.title + $0.artist) == base }),
+              let data = try? JSONSerialization.data(withJSONObject:model) else { return false }
+        guard (try? data.write(to:MyMusic.lyricsFile(saved.items[i].id),options:.atomic)) != nil else { return false }
+        saved.items[i].lyrics = true
+        saved.items[i].lyricsSent = false
+        saved.dirty.insert(saved.items[i].fp)
+        return true
+    }
+
+    // ---------------- sync (text only) ----------------
+    func soon() {
+        soonTask?.cancel()
+        soonTask = Task { [weak self] in
+            do { try await Task.sleep(for:.seconds(8)) } catch { return }
+            _ = await self?.sync()
+        }
+    }
+    // Returns true when something came down that the player should show.
+    @discardableResult func sync(force:Bool = false) async -> Bool {
+        guard account >= 0, !working else { return false }
+        if !force && saved.dirty.isEmpty && Date().timeIntervalSince(lastPull) < 110 { return false }
+        working = true
+        defer { working = false; store() }
+        let mine = account
+        do {
+            let changed = try await pull()
+            guard mine == account else { return false }
+            try await push()
+            guard mine == account else { return false }
+            lastPull = Date(); syncedAt = Date(); problem = nil
+            return changed
+        } catch {
+            if mine == account && !(error is CancellationError) { problem = error.localizedDescription }
+            return false
+        }
+    }
+    private func pull() async throws -> Bool {
+        var changed = false
+        for _ in 0..<40 {
+            let after = saved.after.addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? ""
+            let raw = try await API.call("/api/local?since=\(Int64(saved.since))&after=\(after)")
+            guard let page = try JSONSerialization.jsonObject(with:raw) as? [String:Any],
+                  let rows = page["items"] as? [[String:Any]] else { throw URLError(.cannotParseResponse) }
+            for row in rows {
+                guard let fp = row["fp"] as? String else { continue }
+                let data = row["data"] as? [String:Any] ?? [:]
+                let updated = MyMusic.number(row["updated"])
+                if let text = try? JSONSerialization.data(withJSONObject:data) { saved.remote[fp] = String(decoding:text,as:UTF8.self) }
+                if fp.hasPrefix("pl:") { changed = takeList(String(fp.dropFirst(3)),data) || changed }
+                else if takeMark(fp,data) { changed = true }
+                if row["lyr"] as? Bool == true { saved.lyr.insert(fp) } else { saved.lyr.remove(fp) }
+                saved.since = updated; saved.after = fp
+            }
+            if page["more"] as? Bool != true { break }
+        }
+        // Lyric files from your other devices, for songs here without lyrics (also songs added here later).
+        var fetched = 0
+        for fp in Set(saved.items.filter { !$0.lyrics && saved.lyr.contains($0.fp) }.map(\.fp)) where fetched < 60 {
+            fetched += 1
+            guard let got = try? await API.call("/api/local/lyrics/" + (fp.addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? fp)),
+                  let obj = try? JSONSerialization.jsonObject(with:got) as? [String:Any], obj["model"] != nil else { continue }
+            for i in saved.items.indices where saved.items[i].fp == fp && !saved.items[i].lyrics {
+                try? got.write(to:MyMusic.lyricsFile(saved.items[i].id),options:.atomic)
+                saved.items[i].lyrics = true; saved.items[i].lyricsSent = true
+            }
+            changed = true
+        }
+        return changed
+    }
+    private func takeMark(_ fp:String,_ d:[String:Any]) -> Bool {
+        var m = saved.marks[fp] ?? Mark()
+        let before = (m.lk,m.pc,m.lp)
+        let la = MyMusic.number(d["la"])
+        if la > m.la { m.lk = MyMusic.number(d["lk"]) > 0 || d["lk"] as? Bool == true; m.la = la }
+        let pc = Int(MyMusic.number(d["pc"])), lp = MyMusic.number(d["lp"])
+        if m.pc > pc || m.lp > lp { saved.dirty.insert(fp) }   // this iPhone heard more: send it back up
+        m.pc = max(m.pc,pc); m.lp = max(m.lp,lp)
+        saved.marks[fp] = m
+        return before != (m.lk,m.pc,m.lp) && saved.items.contains { $0.fp == fp }
+    }
+    private func takeList(_ id:String,_ d:[String:Any]) -> Bool {
+        let at = MyMusic.number(d["at"])
+        if saved.dirty.contains("pl:" + id) {
+            // changed here too: the newer one wins
+            let mine = saved.lists.first { $0.id == id }?.at ?? saved.gone[id] ?? 0
+            if mine >= at { return false }
+            saved.dirty.remove("pl:" + id)
+        }
+        if MyMusic.number(d["del"]) > 0 || d["del"] as? Bool == true {
+            let had = saved.lists.contains { $0.id == id }
+            saved.lists.removeAll { $0.id == id }
+            return had
+        }
+        let list = PlaylistEntry(id:id,name:(d["name"] as? String) ?? "Playlist",fps:(d["fps"] as? [String]) ?? [],at:at,made:MyMusic.number(d["made"]))
+        if let i = saved.lists.firstIndex(where: { $0.id == id }) { saved.lists[i] = list } else { saved.lists.append(list) }
+        return true
+    }
+    private func push() async throws {
+        let todo = Array(saved.dirty)
+        var parcel = [[String:Any]](), sent = [String](), size = 0
+        func flush() async throws {
+            guard !parcel.isEmpty else { return }
+            _ = try await API.call("/api/local",["items":parcel])
+            for fp in sent {
+                saved.dirty.remove(fp)
+                if fp.hasPrefix("t:"), saved.items.contains(where: { $0.fp == fp && $0.lyrics }) {
+                    for i in saved.items.indices where saved.items[i].fp == fp && saved.items[i].lyrics { saved.items[i].lyricsSent = true }
+                    saved.lyr.insert(fp)
+                }
+            }
+            for entry in parcel {
+                if let fp = entry["fp"] as? String, let data = entry["data"], let text = try? JSONSerialization.data(withJSONObject:data) {
+                    saved.remote[fp] = String(decoding:text,as:UTF8.self)
+                }
+            }
+            parcel = []; sent = []; size = 0
+        }
+        for fp in todo {
+            var entry: [String:Any] = ["fp":fp]
+            if fp.hasPrefix("pl:") {
+                let id = String(fp.dropFirst(3))
+                if let list = saved.lists.first(where: { $0.id == id }) {
+                    entry["data"] = ["name":list.name,"fps":list.fps,"at":list.at,"made":list.made]
+                } else { entry["data"] = ["del":1,"at":saved.gone[id] ?? MyMusic.now] }
+            } else {
+                guard let item = saved.items.first(where: { $0.fp == fp }) else { saved.dirty.remove(fp); continue }
+                var data = saved.remote[fp].flatMap { try? JSONSerialization.jsonObject(with:Data($0.utf8)) as? [String:Any] } ?? [:]
+                let m = saved.marks[fp] ?? Mark()
+                data["ti"] = item.title; data["ar"] = item.artist; data["al"] = item.album
+                data["du"] = (item.duration * 10).rounded() / 10
+                data["lk"] = m.lk ? 1 : 0; data["la"] = m.la; data["pc"] = m.pc; data["lp"] = m.lp
+                entry["data"] = data
+                if item.lyrics && !item.lyricsSent, let raw = MyMusic.lyrics(item.id),
+                   let lyrics = try? JSONSerialization.jsonObject(with:raw), raw.count < 290_000 {
+                    entry["lyrics"] = lyrics
+                    size += raw.count
+                }
+            }
+            parcel.append(entry); sent.append(fp)
+            if parcel.count >= 200 || size > 1_800_000 { try await flush() }
+        }
+        try await flush()
+        saved.gone = saved.gone.filter { saved.dirty.contains("pl:" + $0.key) }
+    }
+
+    // ---------------- helpers ----------------
+    static var now: Double { (Date().timeIntervalSince1970 * 1000).rounded() }
+    struct Tags { var title,artist,album:String?; var duration = 0.0; var art:Data?; var playable = false }
+    nonisolated static func readTags(_ url:URL) async -> Tags {
+        let asset = AVURLAsset(url:url)
+        var tags = Tags()
+        tags.playable = (try? await asset.load(.isPlayable)) ?? false
+        if let d = try? await asset.load(.duration), d.seconds.isFinite { tags.duration = d.seconds }
+        let common = (try? await asset.load(.commonMetadata)) ?? []
+        let items = common + ((try? await asset.load(.metadata)) ?? [])
+        func text(_ ids:[AVMetadataIdentifier]) async -> String? {
+            for id in ids {
+                for item in AVMetadataItem.metadataItems(from:items,filteredByIdentifier:id) {
+                    if let s = try? await item.load(.stringValue) {
+                        let t = s.trimmingCharacters(in:.whitespacesAndNewlines)
+                        if !t.isEmpty { return t }
+                    }
+                }
+            }
+            return nil
+        }
+        tags.title = await text([.commonIdentifierTitle,.id3MetadataTitleDescription,.iTunesMetadataSongName])
+        tags.artist = await text([.commonIdentifierArtist,.id3MetadataLeadPerformer,.iTunesMetadataArtist])
+        tags.album = await text([.commonIdentifierAlbumName,.id3MetadataAlbumTitle,.iTunesMetadataAlbum])
+        for item in AVMetadataItem.metadataItems(from:items,filteredByIdentifier:.commonIdentifierArtwork) + AVMetadataItem.metadataItems(from:items,filteredByIdentifier:.id3MetadataAttachedPicture) {
+            if let data = try? await item.load(.dataValue), !data.isEmpty { tags.art = data; break }
+        }
+        return tags
+    }
+    nonisolated static func saveCover(_ data:Data,key:String) async -> Bool {
+        await Task.detached(priority:.utility) {
+            guard let source = CGImageSourceCreateWithData(data as CFData,nil) else { return false }
+            var ok = false
+            for (large,edge) in [(true,900),(false,180)] {
+                let options: [CFString:Any] = [kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,
+                                               kCGImageSourceThumbnailMaxPixelSize:edge]
+                guard let cg = CGImageSourceCreateThumbnailAtIndex(source,0,options as CFDictionary),
+                      let jpg = UIImage(cgImage:cg).jpegData(compressionQuality:large ? 0.86 : 0.8) else { continue }
+                let url = MyMusic.folder.appendingPathComponent("covers/" + Downloads.safe(key) + (large ? ".jpg" : ".t.jpg"))
+                if (try? jpg.write(to:url,options:.atomic)) != nil { ok = true }
+            }
+            return ok
+        }.value
+    }
+}

@@ -18,6 +18,7 @@ extension Player {
     // The worker's clock is authoritative. Leave a small overlap for writes during a read.
     func syncUploads() async {
         guard signedIn, !preview, !busy else { return }
+        if own { if await MyMusic.shared.sync() { applyOwn() }; return }   // 6.0: own files sync text only
         let originalSession = syncID
         do {
             let since = max(0,changeCursor-5000)
