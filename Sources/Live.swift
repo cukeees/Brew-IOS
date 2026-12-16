@@ -14,7 +14,15 @@ extension Player {
                 defer { socket.cancel(with:.goingAway,reason:nil) }
                 socket.resume()
                 try await withTaskCancellationHandler(operation:{
-                    try await socket.sendPing()
+                    try await withCheckedThrowingContinuation { (ping: CheckedContinuation<Void, Error>) in
+                        socket.sendPing(pongReceiveHandler: { error in
+                            if let error = error {
+                                ping.resume(throwing: error)
+                            } else {
+                                ping.resume(returning: ())
+                            }
+                        })
+                    }
                     let sharing = info["sharing"] as? Bool == true
                     let status = Task { @MainActor in
                         var last = "", elapsed = 0
