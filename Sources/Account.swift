@@ -55,7 +55,9 @@ struct AccountSettings:View {
 private struct PasswordSheet:View {
     @EnvironmentObject var p:Player
     @Environment(\.dismiss) private var dismiss
-    @State private var old = "", new = "", again = ""
+    @State private var old = ""
+    @State private var new = ""
+    @State private var again = ""
     @State private var busy = false
     @State private var problem:String?
     var body:some View {

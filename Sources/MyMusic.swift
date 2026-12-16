@@ -363,7 +363,8 @@ import UniformTypeIdentifiers
                 let id = String(fp.dropFirst(3))
                 if let list = saved.lists.first(where: { $0.id == id }) {
                     entry["data"] = ["name":list.name,"fps":list.fps,"at":list.at,"made":list.made]
-                } else { entry["data"] = ["del":1,"at":saved.gone[id] ?? MyMusic.now] }
+                } else { let at: Double = saved.gone[id] ?? MyMusic.now
+                    entry["data"] = ["del":1,"at":at] as [String:Any] }
             } else {
                 guard let item = saved.items.first(where: { $0.fp == fp }) else { saved.dirty.remove(fp); continue }
                 var data = saved.remote[fp].flatMap { try? JSONSerialization.jsonObject(with:Data($0.utf8)) as? [String:Any] } ?? [:]
