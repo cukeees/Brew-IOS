@@ -4,9 +4,11 @@ import SafariServices
 @main
 struct BrewApp: App {
     @StateObject private var player = Player()
+    // (6.3) the look: picking another one redraws every screen in its colours (the music keeps playing)
+    @AppStorage(BrewLook.key) private var look = "brew"
     var body: some Scene {
         WindowGroup {
-            Root().environmentObject(player).preferredColorScheme(.dark)
+            Root().id(look).environmentObject(player).preferredColorScheme(.dark)
                 .tint(.rose).font(.brew(15)).foregroundStyle(Color.cream)
         }
     }
@@ -159,7 +161,7 @@ struct InAppSafari: UIViewControllerRepresentable {
     let url: URL
     func makeUIViewController(context: Context) -> SFSafariViewController {
         let vc = SFSafariViewController(url:url)
-        vc.preferredControlTintColor = UIColor(red:1,green:0.5,blue:0.71,alpha:1)
+        vc.preferredControlTintColor = UIColor(Color.rose)
         vc.dismissButtonStyle = .done
         return vc
     }

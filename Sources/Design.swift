@@ -6,14 +6,97 @@ extension Color {
     init(brew hex: Int) {
         self.init(red:Double(hex >> 16)/255,green:Double((hex >> 8) & 255)/255,blue:Double(hex & 255)/255)
     }
-    static let roast = Color(brew:0x110b08)
-    static let rose = Color(brew:0xff7fb5)
-    static let pale = Color(brew:0xffa6cb)
-    static let cream = Color(brew:0xf6ebdf)
-    static let faded = Color(brew:0x8f7767)
-    static let latte = Color(brew:0xc8b2a0)
-    static let mocha = Color(brew:0x2a1e18)
-    static let ink = Color(brew:0x2a0f1c)
+    // (6.3) the colours follow the look picked in Settings (Brew's own coffee & pink by default)
+    static var roast:Color { Color(brew:BrewLook.current.palette.roast) }
+    static var rose:Color { Color(brew:BrewLook.current.palette.rose) }
+    static var pale:Color { Color(brew:BrewLook.current.palette.pale) }
+    static var cream:Color { Color(brew:BrewLook.current.palette.cream) }
+    static var faded:Color { Color(brew:BrewLook.current.palette.faded) }
+    static var latte:Color { Color(brew:BrewLook.current.palette.latte) }
+    static var mocha:Color { Color(brew:BrewLook.current.palette.mocha) }
+    static var ink:Color { Color(brew:BrewLook.current.palette.ink) }
+}
+
+// (6.3) Looks: other colours and other things falling instead of cookies. Same five as desktop Brew and cukees.com.
+enum BrewLook:String,CaseIterable,Identifiable {
+    case brew,midnight,matcha,ocean,mono
+    var id:String { rawValue }
+    static let key = "brewLook"
+    static var current:BrewLook { BrewLook(rawValue:UserDefaults.standard.string(forKey:key) ?? "") ?? .brew }
+    struct Palette { let roast,rose,pale,cream,faded,latte,mocha,ink,glow,bit:Int }
+    var palette:Palette {
+        switch self {
+        case .brew: return Palette(roast:0x110b08,rose:0xff7fb5,pale:0xffa6cb,cream:0xf6ebdf,faded:0x8f7767,latte:0xc8b2a0,mocha:0x2a1e18,ink:0x2a0f1c,glow:0x713646,bit:0xe8c39a)
+        case .midnight: return Palette(roast:0x0a0c17,rose:0xa9b8ff,pale:0xc9d3ff,cream:0xeceeff,faded:0x8189b8,latte:0xb6bde6,mocha:0x1c2140,ink:0x0c1230,glow:0x2f3a7a,bit:0xffd88a)
+        case .matcha: return Palette(roast:0x0a110c,rose:0xa8e07a,pale:0xc8efa6,cream:0xeef4e6,faded:0x85977d,latte:0xbdcdb4,mocha:0x1c2a20,ink:0x142208,glow:0x2f5a2a,bit:0xe9d8a6)
+        case .ocean: return Palette(roast:0x061216,rose:0xff9f87,pale:0xffc2b3,cream:0xe6f7f9,faded:0x6f9fa6,latte:0xa9d3d9,mocha:0x133038,ink:0x2b0f08,glow:0x1f5a64,bit:0x7fe3e0)
+        case .mono: return Palette(roast:0x0b0b0b,rose:0xf2f2f2,pale:0xffffff,cream:0xf4f4f4,faded:0x8c8c8c,latte:0xc4c4c4,mocha:0x202020,ink:0x111111,glow:0x3a3a3a,bit:0xbdbdbd)
+        }
+    }
+    var name:String { rawValue == "brew" ? "Brew" : rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    var blurb:String {
+        switch self {
+        case .brew: return "Coffee & pink · cookies"
+        case .midnight: return "Moons & stars"
+        case .matcha: return "Leaves & blossoms"
+        case .ocean: return "Fish & bubbles"
+        case .mono: return "Rain & records"
+        }
+    }
+    /// What falls instead of cookies (SF Symbols). Brew itself draws its cookies.
+    var falling:[String] {
+        switch self {
+        case .brew: return []
+        case .midnight: return ["moon.fill","star.fill","sparkle"]
+        case .matcha: return ["leaf.fill","camera.macro","leaf.fill"]
+        case .ocean: return ["fish.fill","bubbles.and.sparkles.fill","staroflife.fill"]
+        case .mono: return ["drop.fill","record.circle","drop.fill"]
+        }
+    }
+    var fallColors:[Color] {
+        switch self {
+        case .brew: return [.latte]
+        case .midnight: return [Color(brew:0xf6e7b4),Color(brew:0xffd88a),Color(brew:0xc9d3ff)]
+        case .matcha: return [Color(brew:0x86c25e),Color(brew:0xf7f3e6),Color(brew:0x5f9e40)]
+        case .ocean: return [Color(brew:0xff9f87),Color(brew:0xc8f4f2),Color(brew:0xffb36b)]
+        case .mono: return [Color(brew:0xe9e9e9),Color(brew:0xbdbdbd),Color(brew:0xffffff)]
+        }
+    }
+}
+
+/// The look picker in Settings: five cards; picking one recolours the whole app.
+struct LookPicker:View {
+    @AppStorage(BrewLook.key) private var look = "brew"
+    var body:some View {
+        LazyVGrid(columns:[GridItem(.adaptive(minimum:96),spacing:10)],spacing:10) {
+            ForEach(BrewLook.allCases) { l in
+                let on = (BrewLook(rawValue:look) ?? .brew) == l
+                Button { look = l.rawValue; Haptics.tap() } label: {
+                    VStack(alignment:.leading,spacing:0) {
+                        HStack(spacing:6) {
+                            if l.falling.isEmpty {
+                                ForEach(0..<3,id:\.self) { i in Circle().fill(Color(brew:0xe8c39a)).frame(width:i == 1 ? 20 : 14,height:i == 1 ? 20 : 14) }
+                            } else {
+                                ForEach(Array(l.falling.enumerated()),id:\.offset) { i,sym in
+                                    Image(systemName:sym).font(.system(size:i == 1 ? 18 : 13)).foregroundStyle(l.fallColors[i % l.fallColors.count])
+                                }
+                            }
+                        }.frame(maxWidth:.infinity,minHeight:46)
+                        .background(RadialGradient(colors:[Color(brew:l.palette.rose).opacity(0.35),Color(brew:l.palette.roast)],center:.bottom,startRadius:0,endRadius:90))
+                        VStack(alignment:.leading,spacing:1) {
+                            Text(l.name).font(.brew(14,"ExtraBold")).foregroundStyle(Color(brew:l.palette.rose))
+                            Text(l.blurb).font(.brew(11)).foregroundStyle(Color(brew:l.palette.latte)).lineLimit(1).minimumScaleFactor(0.8)
+                        }.padding(.horizontal,8).padding(.vertical,7).frame(maxWidth:.infinity,alignment:.leading)
+                    }
+                    .background(Color(brew:l.palette.mocha))
+                    .clipShape(RoundedRectangle(cornerRadius:12))
+                    .overlay(RoundedRectangle(cornerRadius:12).stroke(on ? Color(brew:l.palette.rose) : Color.white.opacity(0.12),lineWidth:2))
+                }.buttonStyle(.plain)
+                .accessibilityLabel("\(l.name) look, \(l.blurb)")
+                .accessibilityAddTraits(on ? [.isSelected] : [])
+            }
+        }
+    }
 }
 extension Font {
     static func brew(_ size: CGFloat, _ weight: String = "SemiBold") -> Font {
@@ -37,7 +120,7 @@ struct Cover: View {
     var body: some View {
         Color.mocha.aspectRatio(1,contentMode:.fit).overlay {
             if liked {
-                LinearGradient(colors:[.rose,Color(brew:0x6b3a52)],startPoint:.topLeading,endPoint:.bottomTrailing)
+                LinearGradient(colors:[.rose,.mocha],startPoint:.topLeading,endPoint:.bottomTrailing)
                 GeometryReader { g in Glyph("heartFill",g.size.width*0.4).foregroundStyle(.white).frame(maxWidth:.infinity,maxHeight:.infinity) }
             } else if let song {
                 AsyncImage(url:Cover.url(song,large:large),transaction:Transaction(animation:.easeOut(duration:0.16))) { phase in

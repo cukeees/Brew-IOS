@@ -52,7 +52,7 @@ struct PracticeBanner:View {
                     .accessibilityLabel("Stop practising")
             }
             .padding(.leading,14).padding(.trailing,6).padding(.vertical,6)
-            .background(Color(brew:0x1d1411).opacity(0.94),in:Capsule())
+            .background(Color.mocha.opacity(0.94),in:Capsule())
             .overlay(Capsule().stroke(Color.rose.opacity(0.3)))
             .shadow(color:.black.opacity(0.35),radius:12,y:6)
             .transition(.move(edge:.top).combined(with:.opacity))

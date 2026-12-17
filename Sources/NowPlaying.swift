@@ -151,7 +151,7 @@ struct NowPlaying: View {
     func background(_ t:Song) -> some View {
         GeometryReader { g in
             ZStack {
-                LinearGradient(colors:[Color(brew:0x7b414c),Color.roast,Color(brew:0x402533)],startPoint:.topLeading,endPoint:.bottomTrailing)
+                LinearGradient(colors:[Color(brew:BrewLook.current.palette.glow),Color.roast,Color.mocha],startPoint:.topLeading,endPoint:.bottomTrailing)
                 AsyncImage(url:backdrop ? t.art : nil) { phase in
                     if let image = phase.image { image.resizable().scaledToFill().scaleEffect(1.3).blur(radius:65) }
                 }
