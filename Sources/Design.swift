@@ -27,6 +27,29 @@ enum BrewLook:String,CaseIterable,Identifiable {
         let d = UserDefaults.standard
         return BrewLook(rawValue:d.string(forKey:appliedKey) ?? d.string(forKey:key) ?? "") ?? .brew
     }
+    // (6.5) synced with the account (free accounts): the newest pick wins on every device
+    static let atKey = "brewLookAt", sentKey = "brewLookSentAt"
+    static func picked(_ id:String) {
+        let d = UserDefaults.standard
+        d.set(id, forKey:key); d.set(Date().timeIntervalSince1970 * 1000, forKey:atKey)
+    }
+    static func toSync() -> [String:Any]? {
+        let d = UserDefaults.standard, at = d.double(forKey:atKey)
+        guard at > 0, at > d.double(forKey:sentKey) else { return nil }
+        var out:[String:Any] = ["th":d.string(forKey:key) ?? "brew","at":at]
+        if let sa = d.string(forKey:"brewSkyAmount") { out["sa"] = sa }
+        return out
+    }
+    static func markSent(_ at:Double) { UserDefaults.standard.set(at, forKey:sentKey) }
+    static func takeSynced(_ data:[String:Any]) {
+        let d = UserDefaults.standard
+        guard let th = data["th"] as? String, BrewLook(rawValue:th) != nil, let at = (data["at"] as? Double) ?? (data["at"] as? Int).map(Double.init),
+              at > d.double(forKey:atKey) else { return }
+        DispatchQueue.main.async {
+            d.set(th, forKey:key); d.set(th, forKey:appliedKey); d.set(at, forKey:atKey); d.set(at, forKey:sentKey)
+            if let sa = data["sa"] as? String { d.set(sa, forKey:"brewSkyAmount") }
+        }
+    }
     /// Apply the chosen look to the whole app (called when Settings closes).
     static func applyChosen() {
         let d = UserDefaults.standard
@@ -81,7 +104,7 @@ struct LookPicker:View {
         LazyVGrid(columns:[GridItem(.adaptive(minimum:96),spacing:10)],spacing:10) {
             ForEach(BrewLook.allCases) { l in
                 let on = (BrewLook(rawValue:look) ?? .brew) == l
-                Button { look = l.rawValue; Haptics.tap() } label: {
+                Button { BrewLook.picked(l.rawValue); look = l.rawValue; Haptics.tap() } label: {
                     VStack(alignment:.leading,spacing:0) {
                         HStack(spacing:6) {
                             if l.falling.isEmpty {
