@@ -262,12 +262,31 @@ struct LyricView: View {
     @State private var lines = [Lyrics.Line]()
     @State private var synced = false
     @State private var status = "Loading lyrics…"
+    @State private var foundOn:String?
     private func adjust(_ delta:Double) {
         offsetAdjust = max(-10,min(10,((offsetAdjust + delta)*10).rounded()/10))
         UserDefaults.standard.set(offsetAdjust,forKey:"lyric-offset-"+song.id)
     }
     @State private var ink = [LyricInk]()
     private let focus = UnitPoint(x:0.5,y:0.34)
+
+    private struct Found: Decodable { let text:String?; let src:String?; let none:Bool? }
+    private func lookUp() async {
+        status = "Looking for lyrics…"
+        var parts = URLComponents()
+        parts.path = "/api/lookup-lyrics"
+        parts.queryItems = MyMusic.isLocal(song.id)
+            ? [URLQueryItem(name:"title",value:song.title),URLQueryItem(name:"artist",value:song.artist)]
+            : [URLQueryItem(name:"id",value:song.id)]
+        guard let path = parts.string, let data = try? await API.call(path),
+              let hit = try? JSONDecoder().decode(Found.self,from:data),
+              let text = hit.text?.trimmingCharacters(in:.whitespacesAndNewlines), !text.isEmpty else {
+            status = "No lyrics found"; foundOn = nil; return
+        }
+        let rows = text.components(separatedBy:.newlines).map { Lyrics.Line(start:nil,text:$0) }
+        foundOn = "Not synced · found on " + (hit.src == "lrclib" ? "LRCLIB" : "Genius")
+        load(rows,timed:false)
+    }
 
     private func load(_ incoming:[Lyrics.Line], timed:Bool) {
         ink = incoming.enumerated().map { LyricInk($0.element,index:$0.offset) }
@@ -437,6 +456,7 @@ struct LyricView: View {
                     .overlay(alignment:.top) { PracticeBanner().padding(.top,2) }
                     .animation(.snappy(duration:0.3),value:practice.lines)
                 timing(active)
+                if let foundOn { Text(foundOn).font(.brew(12)).foregroundStyle(Color.latte).padding(.top,6) }
             }
         }
         .onChange(of:progress.time) { locate(offset) }
@@ -486,6 +506,9 @@ struct LyricView: View {
                 let model = try JSONDecoder().decode(Lyrics?.self, from: data)?.model
                 load(model?.lines ?? [],timed:model?.synced == true)
                 status = "No saved lyrics"
+                // (6.9) No lyrics on the song: show what Genius (or LRCLIB) has, like the website and the
+                // computer app do. Shown only, never saved onto the song, and never timed.
+                if lines.isEmpty { await lookUp() }
             } catch { status = error.localizedDescription }
         }
     }
