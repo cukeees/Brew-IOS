@@ -150,6 +150,12 @@ struct ListeningSettings:View {
                     Image(systemName:"arrow.clockwise").frame(width:44,height:44)
                 }.accessibilityLabel("Refresh library").disabled(p.busy)
             }
+            // (6.6) Sign out where you can see it, right under your name
+            Button { confirm = true } label: {
+                Label(p.visitor ? "Leave the samples" : "Sign out",systemImage:"rectangle.portrait.and.arrow.right")
+                    .font(.brew(15,"ExtraBold")).frame(maxWidth:.infinity).padding(.vertical,11)
+                    .overlay(Capsule().stroke(Color.rose.opacity(0.55),lineWidth:1.5))
+            }.foregroundStyle(Color.rose)
             Text("Appearance").font(.brew(20,"ExtraBold"))
             VStack(spacing:14) {
                 Toggle("Pink and latte titles",isOn:$sprinkles)
@@ -178,7 +184,7 @@ struct ListeningSettings:View {
             BrewExtras()
             Link("Brew on the web · cukees.com ↗",destination:URL(string:"https://cukees.com/app")!).foregroundStyle(Color.pale)
             Link("Brew for Windows ↗",destination:URL(string:"https://cukees.com/download/windows")!).foregroundStyle(Color.pale)
-            Button("Sign out") { confirm = true }.foregroundStyle(Color.latte)
+            Color.clear.frame(height:1)
                 .confirmationDialog("Sign out of Brew?",isPresented:$confirm,titleVisibility:.visible) {
                     Button("Sign out",role:.destructive) { Task { await p.logout() } }
                 }
