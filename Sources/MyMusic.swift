@@ -392,8 +392,11 @@ import CryptoKit
                 let data = row["data"] as? [String:Any] ?? [:]
                 let updated = MyMusic.number(row["updated"])
                 if let text = try? JSONSerialization.data(withJSONObject:data) { saved.remote[fp] = String(decoding:text,as:UTF8.self) }
-                if fp == "st:look" { BrewLook.takeSynced(data); continue }   // (6.5) the look picked on another device
-                if fp.hasPrefix("st:") { continue }
+                if fp.hasPrefix("st:") {   // (6.5) settings entries: st:look = the look picked on another device
+                    if fp == "st:look" { BrewLook.takeSynced(data) }
+                    saved.since = updated; saved.after = fp   // the paging cursor must move past it too
+                    continue
+                }
                 if fp.hasPrefix("pl:") { changed = takeList(String(fp.dropFirst(3)),data) || changed }
                 else if fp.hasPrefix("t:"), takeMark(fp,data) { changed = true }   // ar: (artist pictures) are for the computer apps
                 if fp.hasPrefix("t:"), let cv = data["cv"] as? String, cv.count == 64, cv.allSatisfy({ $0.isHexDigit }) { artWanted[fp] = cv }
