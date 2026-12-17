@@ -17,9 +17,9 @@ extension Color {
     static var ink:Color { Color(brew:BrewLook.current.palette.ink) }
 }
 
-// (6.3) Looks: other colours and other things falling instead of cookies. Same five as desktop Brew and cukees.com.
+// (6.3, 6.7) Looks: other colours and other things falling instead of cookies. Same eight as desktop Brew and cukees.com.
 enum BrewLook:String,CaseIterable,Identifiable {
-    case brew,midnight,matcha,ocean,mono
+    case brew,midnight,matcha,ocean,mono,honey,sunset,arcade
     var id:String { rawValue }
     static let key = "brewLook"            // what the picker shows (chosen)
     static let appliedKey = "brewLookApplied" // what every screen is drawn in: changes when Settings closes, so open sheets stay open (6.4)
@@ -64,6 +64,9 @@ enum BrewLook:String,CaseIterable,Identifiable {
         case .matcha: return Palette(roast:0x0a110c,rose:0xa8e07a,pale:0xc8efa6,cream:0xeef4e6,faded:0x85977d,latte:0xbdcdb4,mocha:0x1c2a20,ink:0x142208,glow:0x2f5a2a,bit:0xe9d8a6)
         case .ocean: return Palette(roast:0x061216,rose:0xff9f87,pale:0xffc2b3,cream:0xe6f7f9,faded:0x6f9fa6,latte:0xa9d3d9,mocha:0x133038,ink:0x2b0f08,glow:0x1f5a64,bit:0x7fe3e0)
         case .mono: return Palette(roast:0x0b0b0b,rose:0xf2f2f2,pale:0xffffff,cream:0xf4f4f4,faded:0x8c8c8c,latte:0xc4c4c4,mocha:0x202020,ink:0x111111,glow:0x3a3a3a,bit:0xbdbdbd)
+        case .honey: return Palette(roast:0x140d05,rose:0xffc23d,pale:0xffd97a,cream:0xfff6e2,faded:0xa89270,latte:0xe3cfa6,mocha:0x2e200e,ink:0x2b1a02,glow:0x7a5214,bit:0xff9fc6)
+        case .sunset: return Palette(roast:0x160a16,rose:0xff9d5c,pale:0xffc09a,cream:0xfff0e8,faded:0xa88a98,latte:0xe6c3c6,mocha:0x321737,ink:0x2e0f05,glow:0x7a3550,bit:0xc79bff)
+        case .arcade: return Palette(roast:0x08061a,rose:0x3df0ff,pale:0x9ef8ff,cream:0xecfcff,faded:0x7c8ab3,latte:0xb3c9e8,mocha:0x1a163f,ink:0x021c22,glow:0x2c2a7a,bit:0xff4fd8)
         }
     }
     var name:String { rawValue == "brew" ? "Brew" : rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
@@ -74,6 +77,9 @@ enum BrewLook:String,CaseIterable,Identifiable {
         case .matcha: return "Leaves & blossoms"
         case .ocean: return "Fish & bubbles"
         case .mono: return "Rain & records"
+        case .honey: return "Bees & honey"
+        case .sunset: return "Planes & clouds"
+        case .arcade: return "Pixel hearts & coins"
         }
     }
     /// What falls instead of cookies: shapes drawn like the web version (FallShape). Brew itself draws its cookies.
@@ -84,6 +90,9 @@ enum BrewLook:String,CaseIterable,Identifiable {
         case .matcha: return [.leaf,.blossom,.leaf]
         case .ocean: return [.fish,.shell,.starfish]
         case .mono: return [.drop,.record,.drop]
+        case .honey: return [.bee,.drop,.flower]
+        case .sunset: return [.plane,.sun,.cloud]
+        case .arcade: return [.pixelHeart,.coin,.pixelStar]
         }
     }
     var fallColors:[Color] {
@@ -93,6 +102,9 @@ enum BrewLook:String,CaseIterable,Identifiable {
         case .matcha: return [Color(brew:0x86c25e),Color(brew:0xf7f3e6),Color(brew:0x5f9e40)]
         case .ocean: return [Color(brew:0xff9f87),Color(brew:0xc8f4f2),Color(brew:0xffb36b)]
         case .mono: return [Color(brew:0xe9e9e9),Color(brew:0xbdbdbd),Color(brew:0xffffff)]
+        case .honey: return [Color(brew:0xffc23d),Color(brew:0xffb52e),Color(brew:0xfff2cf)]
+        case .sunset: return [Color(brew:0xfff4ec),Color(brew:0xff9d5c),Color(brew:0xf3d6ea)]
+        case .arcade: return [Color(brew:0xff4fd8),Color(brew:0xffd23d),Color(brew:0x3df0ff)]
         }
     }
 }
@@ -555,7 +567,7 @@ enum BrewArt {
 
 /// (6.4) The things that fall in each look, drawn in a 20 × 20 box around (0, 0), the same shapes as desktop Brew and cukees.com.
 enum FallShape {
-    case moon,star,sparkle,leaf,blossom,fish,shell,starfish,drop,record
+    case moon,star,sparkle,leaf,blossom,fish,shell,starfish,drop,record,bee,flower,plane,sun,cloud,pixelHeart,coin,pixelStar
     private static func starPath(_ n:Int,_ ro:CGFloat,_ ri:CGFloat) -> Path {
         var p = Path()
         for i in 0..<(n*2) {
@@ -565,8 +577,50 @@ enum FallShape {
         }
         p.closeSubpath(); return p
     }
+    /// (6.7) pixel art for Arcade: each "#" is one square
+    private static func pixels(_ rows:[String],_ c:inout GraphicsContext,_ color:Color,_ second:Color? = nil) {
+        let p:CGFloat = 2.8, w = CGFloat(rows.first?.count ?? 0), h = CGFloat(rows.count)
+        for (j,row) in rows.enumerated() { for (i,ch) in row.enumerated() where ch != "." {
+            c.fill(Path(CGRect(x:(CGFloat(i) - w/2)*p,y:(CGFloat(j) - h/2)*p,width:p,height:p)),with:.color(ch == "y" ? (second ?? color) : color))
+        } }
+    }
     func draw(_ c:inout GraphicsContext,color:Color) {
         switch self {
+        case .bee:
+            c.fill(Path(ellipseIn:CGRect(x:-6,y:-9.5,width:6,height:8)),with:.color(.white.opacity(0.75)))
+            c.fill(Path(ellipseIn:CGRect(x:0,y:-9.5,width:6,height:8)),with:.color(.white.opacity(0.75)))
+            let body = Path(ellipseIn:CGRect(x:-8,y:-4,width:16,height:11))
+            c.fill(body,with:.color(color))
+            var cc = c; cc.clip(to:body)
+            for sx in [-4.0,0.0,4.0] { cc.fill(Path(CGRect(x:sx,y:-5,width:2,height:14)),with:.color(Color(brew:0x3a2410))) }
+            c.fill(Path(ellipseIn:CGRect(x:-10.5,y:-2.5,width:5,height:5)),with:.color(Color(brew:0x3a2410)))
+        case .flower:
+            for k in 0..<6 {
+                var cc = c; cc.rotate(by:.radians(Double(k) * .pi / 3))
+                cc.fill(Path(ellipseIn:CGRect(x:-2.8,y:-9.5,width:5.6,height:8)),with:.color(color))
+            }
+            c.fill(Path(ellipseIn:CGRect(x:-3,y:-3,width:6,height:6)),with:.color(Color(brew:0xffb52e)))
+        case .plane:
+            var cc = c; cc.rotate(by:.radians(-0.35))
+            var a = Path(); a.move(to:CGPoint(x:10,y:0)); a.addLine(to:CGPoint(x:-9,y:-6)); a.addLine(to:CGPoint(x:-4.5,y:0)); a.closeSubpath()
+            cc.fill(a,with:.color(color))
+            var b = Path(); b.move(to:CGPoint(x:10,y:0)); b.addLine(to:CGPoint(x:-4.5,y:0)); b.addLine(to:CGPoint(x:-7.5,y:5.5)); b.closeSubpath()
+            cc.fill(b,with:.color(Color(brew:0xe8cfe0)))
+        case .sun:
+            for k in 0..<10 {
+                let a = Double(k) * .pi / 5
+                var r = Path(); r.move(to:CGPoint(x:cos(a)*6.8,y:sin(a)*6.8)); r.addLine(to:CGPoint(x:cos(a)*10,y:sin(a)*10))
+                c.stroke(r,with:.color(Color(brew:0xffb36b)),style:StrokeStyle(lineWidth:1.5,lineCap:.round))
+            }
+            c.fill(Path(ellipseIn:CGRect(x:-5.3,y:-5.3,width:10.6,height:10.6)),with:.color(color))
+        case .cloud:
+            var p = Path()
+            p.addEllipse(in:CGRect(x:-9,y:-2.5,width:8.5,height:8.5)); p.addEllipse(in:CGRect(x:-5.3,y:-7,width:10.6,height:10.6)); p.addEllipse(in:CGRect(x:0.8,y:-3,width:8.5,height:8.5))
+            p.addRect(CGRect(x:-4.5,y:1,width:9.5,height:4.5))
+            c.fill(p,with:.color(color))
+        case .pixelHeart: Self.pixels([".##.##.","#######","#######",".#####.","..###..","...#..."],&c,color)
+        case .coin: Self.pixels(["..###..",".#yyy#.","#yy#yy#","#yy#yy#","#yy#yy#",".#yyy#.","..###.."],&c,Color(brew:0xb8860b),color)
+        case .pixelStar: Self.pixels(["...#...","...#...",".#####.","#######",".#####.",".##.##.","#.....#"],&c,color)
         case .moon:
             var p = Path(ellipseIn:CGRect(x:-8,y:-8,width:16,height:16))
             p.addEllipse(in:CGRect(x:-3,y:-11,width:14,height:14))
