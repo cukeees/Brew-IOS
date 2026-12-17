@@ -49,6 +49,7 @@ struct NowPlaying: View {
                                 Button { open(artistOf(t)) } label: {
                                     Text(t.artist).font(.brew(16,"Regular")).foregroundStyle(.white.opacity(0.72))
                                 }.buttonStyle(.plain)
+                                if let q = p.quality, q.id == t.id { QualityLine(quality:q).transition(.opacity) }
                             }.lineLimit(1)
                             Spacer()
                             Heart(song:t)

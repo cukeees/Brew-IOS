@@ -67,6 +67,10 @@ import MediaPlayer
     private var liveFetch:Task<Void,Never>?
     private var artwork:MPMediaItemArtwork?
     @Published private(set) var aura:SongAura?
+    // (0.11) codec, bit depth, sample rate and bitrate of the playing file (read from the file, cached per song)
+    @Published private(set) var quality:FileQuality?
+    private var qualities = [String:FileQuality]()
+    private var qualityTask:Task<Void,Never>?
     @Published var current: Song? = nil {
         didSet {
             guard oldValue?.id != current?.id || oldValue?.cover != current?.cover else { return }
@@ -580,7 +584,23 @@ import MediaPlayer
             skipDirection = i >= index ? 1 : -1
             index = i; current = queue[i]; seconds = 0; duration = 0
         }
+        readQuality(item,song:queue[i])
         fill(); publish()
+    }
+    private func readQuality(_ item:AVPlayerItem,song:Song) {
+        if quality?.id == song.id { return }
+        qualityTask?.cancel()
+        if let known = qualities[song.id] { quality = known; return }
+        quality = nil
+        let file = (item.asset as? AVURLAsset).flatMap { $0.url.isFileURL ? $0.url : nil }
+        qualityTask = Task { [weak self] in
+            guard let q = await FileQuality.read(item.asset,id:song.id,file:file), !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self else { return }
+                self.qualities[song.id] = q
+                if self.current?.id == song.id { self.quality = q }
+            }
+        }
     }
     func tick() {
         let active = audio.currentItem != nil && audio.rate > 0
