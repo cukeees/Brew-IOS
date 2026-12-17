@@ -21,8 +21,18 @@ extension Color {
 enum BrewLook:String,CaseIterable,Identifiable {
     case brew,midnight,matcha,ocean,mono
     var id:String { rawValue }
-    static let key = "brewLook"
-    static var current:BrewLook { BrewLook(rawValue:UserDefaults.standard.string(forKey:key) ?? "") ?? .brew }
+    static let key = "brewLook"            // what the picker shows (chosen)
+    static let appliedKey = "brewLookApplied" // what every screen is drawn in: changes when Settings closes, so open sheets stay open (6.4)
+    static var current:BrewLook {
+        let d = UserDefaults.standard
+        return BrewLook(rawValue:d.string(forKey:appliedKey) ?? d.string(forKey:key) ?? "") ?? .brew
+    }
+    /// Apply the chosen look to the whole app (called when Settings closes).
+    static func applyChosen() {
+        let d = UserDefaults.standard
+        let chosen = d.string(forKey:key) ?? "brew"
+        if d.string(forKey:appliedKey) != chosen { d.set(chosen, forKey:appliedKey) }
+    }
     struct Palette { let roast,rose,pale,cream,faded,latte,mocha,ink,glow,bit:Int }
     var palette:Palette {
         switch self {
@@ -43,14 +53,14 @@ enum BrewLook:String,CaseIterable,Identifiable {
         case .mono: return "Rain & records"
         }
     }
-    /// What falls instead of cookies (SF Symbols). Brew itself draws its cookies.
-    var falling:[String] {
+    /// What falls instead of cookies: shapes drawn like the web version (FallShape). Brew itself draws its cookies.
+    var falling:[FallShape] {
         switch self {
         case .brew: return []
-        case .midnight: return ["moon.fill","star.fill","sparkle"]
-        case .matcha: return ["leaf.fill","camera.macro","leaf.fill"]
-        case .ocean: return ["fish.fill","bubbles.and.sparkles.fill","staroflife.fill"]
-        case .mono: return ["drop.fill","record.circle","drop.fill"]
+        case .midnight: return [.moon,.star,.sparkle]
+        case .matcha: return [.leaf,.blossom,.leaf]
+        case .ocean: return [.fish,.shell,.starfish]
+        case .mono: return [.drop,.record,.drop]
         }
     }
     var fallColors:[Color] {
@@ -77,8 +87,12 @@ struct LookPicker:View {
                             if l.falling.isEmpty {
                                 ForEach(0..<3,id:\.self) { i in Circle().fill(Color(brew:0xe8c39a)).frame(width:i == 1 ? 20 : 14,height:i == 1 ? 20 : 14) }
                             } else {
-                                ForEach(Array(l.falling.enumerated()),id:\.offset) { i,sym in
-                                    Image(systemName:sym).font(.system(size:i == 1 ? 18 : 13)).foregroundStyle(l.fallColors[i % l.fallColors.count])
+                                ForEach(Array(l.falling.enumerated()),id:\.offset) { i,shape in
+                                    let d:CGFloat = i == 1 ? 22 : 16
+                                    Canvas { c,size in
+                                        c.translateBy(x:size.width/2,y:size.height/2); c.scaleBy(x:size.width/20,y:size.height/20)
+                                        shape.draw(&c,color:l.fallColors[i % l.fallColors.count])
+                                    }.frame(width:d,height:d)
                                 }
                             }
                         }.frame(maxWidth:.infinity,minHeight:46)
@@ -512,5 +526,69 @@ enum BrewArt {
     static func image(_ key:String) -> Image {
         if let asset = original(key) { return Image(uiImage:asset) }
         return Image(systemName:symbols[key] ?? "music.note")
+    }
+}
+
+
+/// (6.4) The things that fall in each look, drawn in a 20 × 20 box around (0, 0), the same shapes as desktop Brew and cukees.com.
+enum FallShape {
+    case moon,star,sparkle,leaf,blossom,fish,shell,starfish,drop,record
+    private static func starPath(_ n:Int,_ ro:CGFloat,_ ri:CGFloat) -> Path {
+        var p = Path()
+        for i in 0..<(n*2) {
+            let r = i % 2 == 0 ? ro : ri, a = CGFloat(i) * .pi / CGFloat(n) - .pi/2
+            let pt = CGPoint(x:cos(a)*r,y:sin(a)*r)
+            if i == 0 { p.move(to:pt) } else { p.addLine(to:pt) }
+        }
+        p.closeSubpath(); return p
+    }
+    func draw(_ c:inout GraphicsContext,color:Color) {
+        switch self {
+        case .moon:
+            var p = Path(ellipseIn:CGRect(x:-8,y:-8,width:16,height:16))
+            p.addEllipse(in:CGRect(x:-3,y:-11,width:14,height:14))
+            c.fill(p,with:.color(color),style:FillStyle(eoFill:true))
+        case .star: c.fill(Self.starPath(5,9,3.8),with:.color(color))
+        case .sparkle: c.fill(Self.starPath(4,9.5,2.6),with:.color(color))
+        case .leaf:
+            var p = Path()
+            p.move(to:CGPoint(x:0,y:-10))
+            p.addCurve(to:CGPoint(x:0,y:10),control1:CGPoint(x:7,y:-5),control2:CGPoint(x:6,y:5))
+            p.addCurve(to:CGPoint(x:0,y:-10),control1:CGPoint(x:-6,y:5),control2:CGPoint(x:-7,y:-5))
+            c.fill(p,with:.color(color))
+            var v = Path(); v.move(to:CGPoint(x:0,y:-8)); v.addLine(to:CGPoint(x:0,y:9))
+            c.stroke(v,with:.color(.black.opacity(0.3)),lineWidth:0.8)
+        case .blossom:
+            for k in 0..<5 {
+                var cc = c; cc.rotate(by:.radians(Double(k) * 2 * .pi / 5))
+                cc.fill(Path(ellipseIn:CGRect(x:-3.2,y:-9.5,width:6.4,height:9)),with:.color(color))
+            }
+            c.fill(Path(ellipseIn:CGRect(x:-2.3,y:-2.3,width:4.6,height:4.6)),with:.color(Color(brew:0xe9c45a)))
+        case .fish:
+            c.fill(Path(ellipseIn:CGRect(x:-8,y:-4.2,width:14,height:8.4)),with:.color(color))
+            var t = Path(); t.move(to:CGPoint(x:5,y:0)); t.addLine(to:CGPoint(x:10,y:-4.5)); t.addLine(to:CGPoint(x:10,y:4.5)); t.closeSubpath()
+            c.fill(t,with:.color(color))
+            c.fill(Path(ellipseIn:CGRect(x:-6,y:-2,width:2,height:2)),with:.color(Color(brew:0x2b0f08)))
+        case .shell:
+            var p = Path(); p.move(to:CGPoint(x:0,y:8)); p.addLine(to:CGPoint(x:-9,y:-1.5)); p.addQuadCurve(to:CGPoint(x:9,y:-1.5),control:CGPoint(x:0,y:-11)); p.closeSubpath()
+            c.fill(p,with:.color(color))
+            for a in [-0.9,-0.45,0,0.45,0.9] {
+                var r = Path(); r.move(to:CGPoint(x:0,y:7)); r.addLine(to:CGPoint(x:sin(a)*8.5,y:-cos(a)*6.5-0.8))
+                c.stroke(r,with:.color(.black.opacity(0.18)),lineWidth:0.8)
+            }
+        case .starfish:
+            c.fill(Self.starPath(5,9.5,4.2),with:.color(color))
+        case .drop:
+            var p = Path(); p.move(to:CGPoint(x:0,y:-10))
+            p.addCurve(to:CGPoint(x:6,y:4),control1:CGPoint(x:4,y:-3),control2:CGPoint(x:6,y:1))
+            p.addArc(center:CGPoint(x:0,y:4),radius:6,startAngle:.degrees(0),endAngle:.degrees(180),clockwise:false)
+            p.addCurve(to:CGPoint(x:0,y:-10),control1:CGPoint(x:-6,y:1),control2:CGPoint(x:-4,y:-3))
+            c.fill(p,with:.color(color))
+        case .record:
+            c.fill(Path(ellipseIn:CGRect(x:-9.5,y:-9.5,width:19,height:19)),with:.color(Color(brew:0x1b1b1b)))
+            c.stroke(Path(ellipseIn:CGRect(x:-9.5,y:-9.5,width:19,height:19)),with:.color(.white.opacity(0.45)),lineWidth:0.8)
+            for r in [7.5,6.0,4.6] { c.stroke(Path(ellipseIn:CGRect(x:-r,y:-r,width:r*2,height:r*2)),with:.color(.white.opacity(0.14)),lineWidth:0.5) }
+            c.fill(Path(ellipseIn:CGRect(x:-2.7,y:-2.7,width:5.4,height:5.4)),with:.color(color))
+        }
     }
 }

@@ -6,7 +6,7 @@ enum BrewTab: String, CaseIterable {
 
 struct Shelf: View {
     @EnvironmentObject var p:Player
-    @State private var tab = BrewTab.home
+    @SceneStorage("brewTab") private var tab = BrewTab.home // (6.4) kept when a new look redraws the app
     @State private var category = "Playlists"
     @State private var detail:CollectionCard?
     // Pages you came through (artist → album), so Back returns to the artist instead of Home.
@@ -57,7 +57,7 @@ struct Shelf: View {
                         case .home: home
                         case .library: LibraryPage(category:$category,playlists:playlists,detail:$detail)
                         case .search: SearchPage(detail:$detail,recent:recent)
-                        case .settings: ListeningSettings()
+                        case .settings: ListeningSettings().onDisappear { BrewLook.applyChosen() }
                         case .upload: if p.own { MyMusicPanel(big:true) } else { upload }
                         }
                     }

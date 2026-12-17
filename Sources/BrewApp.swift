@@ -5,7 +5,7 @@ import SafariServices
 struct BrewApp: App {
     @StateObject private var player = Player()
     // (6.3) the look: picking another one redraws every screen in its colours (the music keeps playing)
-    @AppStorage(BrewLook.key) private var look = "brew"
+    @AppStorage(BrewLook.appliedKey) private var look = BrewLook.current.rawValue
     var body: some Scene {
         WindowGroup {
             Root().id(look).environmentObject(player).preferredColorScheme(.dark)
@@ -63,6 +63,10 @@ struct Root: View {
                                 Text(p.busy ? "Opening Brew…" : "Sign in").font(.brew(17,"ExtraBold")).frame(maxWidth:.infinity).padding()
                                     .background(Color.rose,in:Capsule()).foregroundStyle(Color.roast)
                             }.disabled(password.isEmpty || p.busy)
+                            // (6.4) forgot password: a recovery code on cukees.com sets a new one
+                            Button { inApp = URL(string:"https://cukees.com/login#forgot")! } label: {
+                                Text("Forgot your password?").font(.brew(14,"Bold")).underline()
+                            }.foregroundStyle(Color.latte)
                             Button {
                                 password = ""
                                 Task { await p.refresh(taste:true) }

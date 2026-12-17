@@ -111,7 +111,7 @@ struct BrewSky:View {
     @AppStorage("seasonDecor") var seasons = true
     @AppStorage("artBackdrop") var backdrop = true
     @AppStorage("songAura") var auraOn = true
-    @AppStorage(BrewLook.key) private var lookName = "brew"
+    @AppStorage(BrewLook.appliedKey) private var lookName = BrewLook.current.rawValue
     private var look:BrewLook { BrewLook(rawValue:lookName) ?? .brew }
     @State private var clock = SkyClock()
     @State private var rain = Date.distantPast
@@ -162,10 +162,8 @@ struct BrewSky:View {
     private func faller(_ c:inout GraphicsContext,_ i:Int) {
         let things = look.falling
         if things.isEmpty { cookie(&c); return }
-        var symbol = c.resolve(Image(systemName:things[i % things.count]))
         let colors = look.fallColors
-        symbol.shading = .color(colors[i % colors.count])
-        c.draw(symbol,in:CGRect(x:-10,y:-10,width:20,height:20))
+        things[i % things.count].draw(&c,color:colors[i % colors.count])
     }
     private func paint(_ ctx:inout GraphicsContext,_ size:CGSize,now:Date) {
         let elapsed = CGFloat(now.timeIntervalSince(clock.start))
