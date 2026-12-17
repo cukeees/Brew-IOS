@@ -74,6 +74,7 @@ struct Root: View {
                                 }.foregroundStyle(Color.pale)
                                 Text("Free accounts play their own music files. Your songs stay on your devices; likes, playlists and lyrics sync.").font(.brew(12.5)).foregroundStyle(Color.latte)
                                 Link("Privacy policy",destination:API.root.appendingPathComponent("privacy")).font(.brew(13,"Bold")).foregroundStyle(Color.latte)
+                                Link("Help",destination:API.root.appendingPathComponent("support")).font(.brew(13,"Bold")).foregroundStyle(Color.latte)
                             }.padding(.top,14)
                         }.multilineTextAlignment(.center).frame(maxWidth:420).padding(26)
                             .frame(maxWidth:.infinity,minHeight:geo.size.height)
