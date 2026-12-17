@@ -40,6 +40,7 @@ import CryptoKit
         var lyr = Set<String>()           // fingerprints with a lyric file in your account
         var since = 0.0
         var after = ""
+        var art: [String:String]? = nil   // (6.3) fingerprint → the custom cover (picture hash) already shown here. Optional: older saved files decode as before
     }
 
     @Published private(set) var saved = Saved()
@@ -379,6 +380,7 @@ import CryptoKit
     private func pull() async throws -> Bool {
         let session = account
         var changed = false
+        var artWanted = [String:String]()   // (6.3) fingerprint → custom cover set in Brew on another device
         for _ in 0..<40 {
             let after = saved.after.addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? ""
             let raw = try await API.call("/api/local?since=\(Int64(saved.since))&after=\(after)")
@@ -391,11 +393,33 @@ import CryptoKit
                 let updated = MyMusic.number(row["updated"])
                 if let text = try? JSONSerialization.data(withJSONObject:data) { saved.remote[fp] = String(decoding:text,as:UTF8.self) }
                 if fp.hasPrefix("pl:") { changed = takeList(String(fp.dropFirst(3)),data) || changed }
-                else if takeMark(fp,data) { changed = true }
+                else if fp.hasPrefix("t:"), takeMark(fp,data) { changed = true }   // ar: (artist pictures) are for the computer apps
+                if fp.hasPrefix("t:"), let cv = data["cv"] as? String, cv.count == 64, cv.allSatisfy({ $0.isHexDigit }) { artWanted[fp] = cv }
                 if row["lyr"] as? Bool == true { saved.lyr.insert(fp) } else { saved.lyr.remove(fp) }
                 saved.since = updated; saved.after = fp
             }
             if page["more"] as? Bool != true { break }
+        }
+        // (6.3) covers you set in Brew on your computer replace the one from the file (at most 40 per sync)
+        var pictures = 0
+        for (fp,cv) in artWanted where saved.art?[fp] != cv && saved.items.contains(where: { $0.fp == fp }) {
+            if pictures >= 40 { break }
+            pictures += 1
+            guard let raw = try? await API.call("/api/art/" + cv), !raw.isEmpty else { continue }
+            guard session == account else { throw CancellationError() }
+            let key = "l_" + String(cv.prefix(32))
+            guard await MyMusic.saveCover(raw,key:key) else { continue }
+            var old = Set<String>()
+            for i in saved.items.indices where saved.items[i].fp == fp {
+                if let c = saved.items[i].cover, c != key { old.insert(c) }
+                saved.items[i].cover = key
+            }
+            for c in old where !saved.items.contains(where: { $0.cover == c }) {
+                for large in [true,false] { try? FileManager.default.removeItem(at:MyMusic.folder.appendingPathComponent("covers/" + Downloads.safe(c) + (large ? ".jpg" : ".t.jpg"))) }
+            }
+            if saved.art == nil { saved.art = [:] }
+            saved.art?[fp] = cv
+            changed = true
         }
         // Lyric files from your other devices, for songs here without lyrics (also songs added here later).
         var fetched = 0
