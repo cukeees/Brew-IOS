@@ -3,6 +3,7 @@ import AVFoundation
 import UIKit
 import ImageIO
 import UniformTypeIdentifiers
+import CryptoKit
 
 // 6.0: Brew is a player for your own music files.
 // Accounts without access to cookie's library keep their songs on this iPhone (copied in from the Files app).
@@ -25,6 +26,7 @@ import UniformTypeIdentifiers
         var lyrics: Bool        // a lyric file is on this iPhone
         var lyricsSent: Bool    // …and has gone to your account
         var fp: String
+        var sha: String? = nil  // (6.3) SHA-256 of the file: the same bytes are the same song, whatever the file is called
     }
     struct Mark: Codable { var lk = false; var la = 0.0; var pc = 0; var lp = 0.0 }
     struct PlaylistEntry: Codable { var id: String; var name: String; var fps: [String]; var at: Double; var made: Double }
@@ -49,6 +51,7 @@ import UniformTypeIdentifiers
     private var changeSerial = 0
     private var soonTask: Task<Void,Never>?
     private var lastPull = Date.distantPast
+    private(set) var attachedLyrics = Set<URL>()
 
     // ---------------- where things live (BrewFiles.swift) ----------------
     nonisolated static var folder: URL { BrewFiles.folder }
@@ -150,8 +153,8 @@ import UniformTypeIdentifiers
     }
 
     // ---------------- adding files ----------------
-    static let audioTypes: Set<String> = ["mp3","m4a","aac","wav","aif","aiff","aifc","flac","alac","caf","mp4","m4b","3gp","amr"]
-    static let lyricTypes: Set<String> = ["lrc","txt"]
+    nonisolated static let audioTypes: Set<String> = LocalUploadServer.audioTypes
+    nonisolated static let lyricTypes: Set<String> = LocalUploadServer.lyricTypes
     static var pickerTypes: [UTType] {
         let base: [UTType] = [.audio,.folder,.plainText]
         return base + ["lrc","flac","m4a"].compactMap { UTType(filenameExtension:$0) }
@@ -189,7 +192,8 @@ import UniformTypeIdentifiers
             }
             await Task.yield()
         }
-        for url in lyrics where attach(url) { report.lyrics += 1 }
+        attachedLyrics = []
+        for url in lyrics where attach(url) { report.lyrics += 1; attachedLyrics.insert(url) }
         if report.added > 0 || report.lyrics > 0 { soon() }
         return report
     }
@@ -198,26 +202,38 @@ import UniformTypeIdentifiers
         let ext = url.pathExtension.lowercased().isEmpty ? "m4a" : url.pathExtension.lowercased()
         let size = Int64((try? url.resourceValues(forKeys:[.fileSizeKey]))?.fileSize ?? 0)
         let origin = url.lastPathComponent
-        if saved.items.contains(where: { $0.origin == origin && $0.bytes == size }) { return .same }
         let uuid = UUID().uuidString.lowercased()
         let id = "f:" + uuid
         let name = Downloads.safe(id) + "." + ext
         let target = MyMusic.folder.appendingPathComponent("files/" + name)
+        // (6.3) files received over Wi-Fi or dropped into Brew's own Files folder are moved, not copied (no second copy on the phone)
+        let adopt = MyMusic.adoptable(url)
         do {
-            // Files can live in iCloud Drive: NSFileCoordinator downloads them first. Copying runs off the main thread.
-            try await Task.detached(priority:.userInitiated) {
-                var failure: Error?
-                var coordinated: NSError?
-                NSFileCoordinator().coordinate(readingItemAt:url,options:[],error:&coordinated) { real in
-                    do { try? FileManager.default.removeItem(at:target); try FileManager.default.copyItem(at:real,to:target) }
-                    catch { failure = error }
-                }
-                if let e = failure { throw e }
-                if let e = coordinated { throw e }
-            }.value
+            if adopt {
+                try await Task.detached(priority:.userInitiated) { try? FileManager.default.removeItem(at:target); try FileManager.default.moveItem(at:url,to:target) }.value
+            } else {
+                // Files can live in iCloud Drive: NSFileCoordinator downloads them first. Copying runs off the main thread.
+                try await Task.detached(priority:.userInitiated) {
+                    var failure: Error?
+                    var coordinated: NSError?
+                    NSFileCoordinator().coordinate(readingItemAt:url,options:[],error:&coordinated) { real in
+                        do { try? FileManager.default.removeItem(at:target); try FileManager.default.copyItem(at:real,to:target) }
+                        catch { failure = error }
+                    }
+                    if let e = failure { throw e }
+                    if let e = coordinated { throw e }
+                }.value
+            }
         } catch { return .failed }
+        // (6.3) duplicates by content, not by name + size: two different "Track 01.mp3" of the same size both come in,
+        // and the same file renamed does not come in twice
+        let sha = await MyMusic.sha256(target)
+        if let sha, await isDuplicate(sha:sha,bytes:size) { try? FileManager.default.removeItem(at:target); return .same }
         let tags = await MyMusic.readTags(target)
-        guard tags.playable else { try? FileManager.default.removeItem(at:target); return .failed }
+        guard tags.playable else {
+            if adopt && MyMusic.isInInbox(url) { MyMusic.setAside(target,name:origin) } else { try? FileManager.default.removeItem(at:target) }
+            return .failed
+        }
         let guess = MyMusic.parseFileName(origin,knownArtist:tags.artist ?? "")
         let artist = tags.artist ?? guess.artist ?? "Unknown artist"
         let title = tags.title ?? guess.title ?? "Untitled"
@@ -228,11 +244,91 @@ import UniformTypeIdentifiers
         }
         let fp = MyMusic.fingerprint(title:title,artist:artist)
         let item = Item(id:id,file:name,origin:origin,title:title,artist:artist,album:tags.album ?? "",duration:tags.duration,
-                        cover:cover,added:MyMusic.now,bytes:size,lyrics:false,lyricsSent:false,fp:fp)
+                        cover:cover,added:MyMusic.now,bytes:size,lyrics:false,lyricsSent:false,fp:fp,sha:sha)
         saved.items.append(item)
         saved.dirty.insert(fp)
         return .added
     }
+    // Songs added before 6.3 have no hash yet: it's worked out once, only for songs of exactly the same size.
+    private func isDuplicate(sha:String,bytes:Int64) async -> Bool {
+        if saved.items.contains(where: { $0.sha == sha }) { return true }
+        let candidates = saved.items.filter { $0.sha == nil && $0.bytes == bytes }.map { ($0.id,$0.file) }
+        for (id,file) in candidates {
+            guard let old = await MyMusic.sha256(MyMusic.folder.appendingPathComponent("files/" + file)) else { continue }
+            if let i = saved.items.firstIndex(where: { $0.id == id }) { saved.items[i].sha = old }
+            if old == sha { return true }
+        }
+        return false
+    }
+    nonisolated static func sha256(_ url:URL) async -> String? {
+        await Task.detached(priority:.utility) { () -> String? in
+            guard let h = try? FileHandle(forReadingFrom:url) else { return nil }
+            defer { try? h.close() }
+            var hasher = SHA256()
+            do {
+                while true {
+                    let chunk: Data? = try autoreleasepool { try h.read(upToCount:1 << 20) }
+                    guard let chunk, !chunk.isEmpty else { break }
+                    hasher.update(data:chunk)
+                }
+            } catch { return nil }
+            return hasher.finalize().map { String(format:"%02x",$0) }.joined()
+        }.value
+    }
+
+    // ---------------- (6.3) the Brew folder in Files, Finder and Apple Devices ----------------
+    // Documents is shared (UIFileSharingEnabled): drop music into Files → On My iPhone → Brew, or copy it there with a cable
+    // from Apple Devices (Windows) or Finder (Mac). Brew moves it into its library the next time it opens.
+    nonisolated static var inbox: URL { FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0] }
+    nonisolated static let asideName = "Couldn't add"
+    nonisolated static func isInInbox(_ url:URL) -> Bool { url.standardizedFileURL.path.hasPrefix(inbox.standardizedFileURL.path + "/") }
+    nonisolated static func adoptable(_ url:URL) -> Bool {
+        let p = url.standardizedFileURL.path
+        return isInInbox(url) || p.hasPrefix(WiFiReceiver.staging.standardizedFileURL.path + "/")
+    }
+    nonisolated static func setAside(_ file:URL,name:String) {
+        let dir = inbox.appendingPathComponent(asideName,isDirectory:true)
+        try? FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+        let dest = dir.appendingPathComponent(name)
+        try? FileManager.default.removeItem(at:dest)
+        try? FileManager.default.moveItem(at:file,to:dest)
+    }
+    // music in the inbox that has stopped growing (a copy from the computer may still be on its way)
+    nonisolated static func inboxFiles() async -> [URL] {
+        func scan() -> [URL: Int64] {
+            var out = [URL: Int64]()
+            let walk = FileManager.default.enumerator(at:inbox,includingPropertiesForKeys:[.isRegularFileKey,.fileSizeKey],options:[.skipsHiddenFiles])
+            while let url = walk?.nextObject() as? URL {
+                if url.pathComponents.contains(asideName) { walk?.skipDescendants(); continue }
+                let ext = url.pathExtension.lowercased()
+                guard audioTypes.contains(ext) || lyricTypes.contains(ext),
+                      let v = try? url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey]), v.isRegularFile == true else { continue }
+                out[url] = Int64(v.fileSize ?? 0)
+            }
+            return out
+        }
+        let first = scan()
+        guard !first.isEmpty else { return [] }
+        try? await Task.sleep(for:.seconds(2))
+        let second = scan()
+        return first.filter { second[$0.key] == $0.value }.map(\.key).sorted { $0.path < $1.path }
+    }
+    func importInbox() async -> Report? {
+        guard account >= 0, !working else { return nil }
+        let files = await MyMusic.inboxFiles()
+        guard !files.isEmpty else { return nil }
+        let r = await add(files)
+        // lyric files that found their song are moved away; ones that didn't stay for next time
+        for url in attachedLyrics where MyMusic.isInInbox(url) { try? FileManager.default.removeItem(at:url) }
+        // empty album folders left behind
+        if let dirs = try? FileManager.default.contentsOfDirectory(at:MyMusic.inbox,includingPropertiesForKeys:[.isDirectoryKey]) {
+            for d in dirs where d.lastPathComponent != MyMusic.asideName && (try? d.resourceValues(forKeys:[.isDirectoryKey]))?.isDirectory == true {
+                if (FileManager.default.enumerator(at:d,includingPropertiesForKeys:nil,options:[.skipsHiddenFiles])?.nextObject()) == nil { try? FileManager.default.removeItem(at:d) }
+            }
+        }
+        return r
+    }
+
     // A lyric file (.lrc or .txt) goes with the song of the same file name, or the same title.
     private func attach(_ url:URL) -> Bool {
         guard let text = (try? String(contentsOf:url,encoding:.utf8)) ?? (try? String(contentsOf:url,encoding:.isoLatin1)),

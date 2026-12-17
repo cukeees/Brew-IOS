@@ -25,6 +25,10 @@ targets:
           - CFBundleURLName: com.cukees.brew
             CFBundleURLSchemes: [cukeesbrew]
         UIBackgroundModes: [audio]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        NSLocalNetworkUsageDescription: Brew receives music from your computer over your home Wi-Fi when you choose Copy from computer. Nothing is sent to the internet.
+        ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         CFBundleShortVersionString: "$(MARKETING_VERSION)"

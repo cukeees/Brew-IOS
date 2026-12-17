@@ -120,6 +120,18 @@ struct Root: View {
                 do { try await Task.sleep(for:.seconds(30)) } catch { return }
             }
         }
+        // (6.3) music dropped into Files → On My iPhone → Brew (or copied there with a cable) joins the library on opening
+        .task(id:phase == .active && p.signedIn && p.own && !p.preview) {
+            guard phase == .active, p.signedIn, p.own, !p.preview else { return }
+            if let r = await MyMusic.shared.importInbox(), r.added + r.lyrics + r.failed > 0 {
+                p.applyOwn()
+                var parts = [String]()
+                if r.added > 0 { parts.append("Added \(r.added) \(r.added == 1 ? "song" : "songs") from the Brew folder") }
+                if r.lyrics > 0 { parts.append("\(r.lyrics) lyric \(r.lyrics == 1 ? "file" : "files")") }
+                if r.failed > 0 { parts.append("\(r.failed) couldn't play (moved to \"\(MyMusic.asideName)\")") }
+                p.note(parts.joined(separator:" · "))
+            }
+        }
         // Remember the queue and position so Brew can pick up where you left off next time.
         .onChange(of:phase) { if phase != .active { p.saveSession() } }
         .alert("Brew", isPresented: Binding(get: { p.message != nil }, set: { if !$0 { p.message = nil } })) {
