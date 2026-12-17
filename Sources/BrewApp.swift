@@ -1,4 +1,5 @@
 import SwiftUI
+import SafariServices
 
 @main
 struct BrewApp: App {
@@ -18,6 +19,7 @@ struct Root: View {
     @FocusState private var focus: Field?
     private enum Field { case user, pass }
     @State private var checking = true
+    @State private var inApp: URL?   // (6.3) sign-up and help open inside Brew (App Review: no sending people out to the browser)
 
     @Environment(\.scenePhase) private var phase
     var body: some View {
@@ -69,8 +71,8 @@ struct Root: View {
                             Text("Three instrumentals, timed lyrics and a video. No account needed. Sample sessions don’t save changes.").font(.brew(14)).foregroundStyle(Color.latte)
                             VStack(spacing:6) {
                                 Text("New to Brew?").font(.brew(15,"Bold"))
-                                Link(destination:URL(string:"https://cukees.com/#signup")!) {
-                                    Text("Create a free account on cukees.com").font(.brew(15,"ExtraBold")).underline()
+                                Button { inApp = URL(string:"https://cukees.com/signup")! } label: {
+                                    Text("Create a free account").font(.brew(15,"ExtraBold")).underline()
                                 }.foregroundStyle(Color.pale)
                                 Text("Free accounts play their own music files. Your songs stay on your devices; likes, playlists and lyrics sync.").font(.brew(12.5)).foregroundStyle(Color.latte)
                                 Link("Privacy policy",destination:API.root.appendingPathComponent("privacy")).font(.brew(13,"Bold")).foregroundStyle(Color.latte)
@@ -135,6 +137,7 @@ struct Root: View {
         }
         // Remember the queue and position so Brew can pick up where you left off next time.
         .onChange(of:phase) { if phase != .active { p.saveSession() } }
+        .sheet(item:$inApp) { url in InAppSafari(url:url).ignoresSafeArea() }
         .alert("Brew", isPresented: Binding(get: { p.message != nil }, set: { if !$0 { p.message = nil } })) {
             Button("OK") { p.message = nil }
         } message: { Text(p.message ?? "") }
@@ -148,3 +151,17 @@ struct Root: View {
     }
 }
 
+
+
+// (6.3) cukees.com pages inside Brew (Safari view controller: shares nothing with the app, but never leaves it)
+extension URL: @retroactive Identifiable { public var id: String { absoluteString } }
+struct InAppSafari: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        let vc = SFSafariViewController(url:url)
+        vc.preferredControlTintColor = UIColor(red:1,green:0.5,blue:0.71,alpha:1)
+        vc.dismissButtonStyle = .done
+        return vc
+    }
+    func updateUIViewController(_ vc: SFSafariViewController, context: Context) {}
+}
