@@ -235,12 +235,22 @@ enum LiveTap {
                 }
                 if out.frameLength > 0, let p = out.int16ChannelData?[0] { BrewAudioDevice.shared.outgoing.write(p,frames:Int(out.frameLength)) }
             })
+        // Apple changed this function's last argument: older SDKs (Xcode 16) hand back an Unmanaged tap, the iOS 26 SDK
+        // (Xcode 26, used for TestFlight) hands back the tap itself.
+        #if compiler(>=6.2)
+        var made:MTAudioProcessingTap?
+        guard MTAudioProcessingTapCreate(kCFAllocatorDefault,&callbacks,kMTAudioProcessingTapCreationFlag_PostEffects,&made) == noErr, let tap = made else {
+            Unmanaged<Box>.fromOpaque(callbacks.clientInfo!).release()
+            return
+        }
+        #else
         var made:Unmanaged<MTAudioProcessingTap>?
         guard MTAudioProcessingTapCreate(kCFAllocatorDefault,&callbacks,kMTAudioProcessingTapCreationFlag_PostEffects,&made) == noErr, let made else {
             Unmanaged<Box>.fromOpaque(callbacks.clientInfo!).release()
             return
         }
         let tap = made.takeRetainedValue()
+        #endif
         let params = AVMutableAudioMixInputParameters(track:track)
         params.audioTapProcessor = tap
         let mix = AVMutableAudioMix()
