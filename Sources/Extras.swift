@@ -168,7 +168,7 @@ struct WhatsNew:View {
         var list:[(String,String,String)] = [
             ("folder.fill","Your music, your files","Brew plays the songs you own. Add files or whole folders from the Files app: MP3, M4A, FLAC, WAV and more."),
             ("text.quote","Lyrics that follow along",".lrc files with the same name come along and light up line by line. Synced lyrics from your PC show up here too."),
-            ("arrow.triangle.2.circlepath","Synced, never uploaded","Likes, plays, playlists and lyrics sync with your cukees.com account. The music itself stays on your devices."),
+            ("arrow.triangle.2.circlepath","Synced across devices","Likes, plays, playlists and lyrics sync with your cukees.com account. The music itself stays on your devices, unless you host a listening session."),
             ("desktopcomputer","Brew everywhere","The same Brew on Windows (cukees.com/download/windows) and in any browser at cukees.com.")
         ]
         if !p.own {

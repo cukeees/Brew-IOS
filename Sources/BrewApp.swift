@@ -80,7 +80,7 @@ struct Root: View {
                                 Button { inApp = URL(string:"https://cukees.com/signup?app=ios")! } label: {
                                     Text("Create a free account").font(.brew(15,"ExtraBold")).underline()
                                 }.foregroundStyle(Color.pale)
-                                Text("Free accounts play their own music files. Your songs stay on your devices; likes, playlists and lyrics sync.").font(.brew(12.5)).foregroundStyle(Color.latte)
+                                Text("Free accounts play their own music files. Your songs stay on your devices unless you host a listening session; likes, playlists and lyrics sync.").font(.brew(12.5)).foregroundStyle(Color.latte)
                                 Link("Privacy policy",destination:API.root.appendingPathComponent("privacy")).font(.brew(13,"Bold")).foregroundStyle(Color.latte)
                                 Link("Help",destination:API.root.appendingPathComponent("support")).font(.brew(13,"Bold")).foregroundStyle(Color.latte)
                             }.padding(.top,14)
@@ -141,11 +141,12 @@ struct Root: View {
         // (6.3) music dropped into Files → On My iPhone → Brew (or copied there with a cable) joins the library on opening
         .task(id:phase == .active && p.signedIn && p.own && !p.preview) {
             guard phase == .active, p.signedIn, p.own, !p.preview else { return }
-            if let r = await MyMusic.shared.importInbox(), r.added + r.lyrics + r.failed > 0 {
+            if let r = await MyMusic.shared.importInbox(), r.added + r.lyrics + r.failed + r.gone > 0 {
                 p.applyOwn()
                 var parts = [String]()
                 if r.added > 0 { parts.append("Added \(r.added) \(r.added == 1 ? "song" : "songs") from the Brew folder") }
                 if r.lyrics > 0 { parts.append("\(r.lyrics) lyric \(r.lyrics == 1 ? "file" : "files")") }
+                if r.gone > 0 { parts.append("\(r.gone) \(r.gone == 1 ? "song was" : "songs were") deleted in Files and left your library") }
                 if r.failed > 0 { parts.append("\(r.failed) couldn't play (moved to \"\(MyMusic.asideName)\")") }
                 p.note(parts.joined(separator:" · "))
             }

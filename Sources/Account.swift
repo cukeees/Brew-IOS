@@ -158,7 +158,7 @@ struct MyMusicPanel:View {
                         Text("\(mine.count) \(mine.count == 1 ? "song" : "songs") on this iPhone")
                         Text(ByteCountFormatter.string(fromByteCount:mine.bytes,countStyle:.file)).font(.brew(13)).foregroundStyle(Color.latte)
                         // (build 40) say where the music is: people asked where their songs went after copying them over
-                        Text("Kept inside Brew on this iPhone, as a copy. It counts toward Brew's size in iPhone Settings → General → iPhone Storage. It isn't shown in the Files app and isn't in iCloud backups; deleting Brew removes it, so keep your originals.")
+                        Text("Songs you add from now on are in the Files app: On My iPhone → Brew → Brew Music. Songs added earlier are kept inside Brew. Both count toward Brew's size in iPhone Settings → General → iPhone Storage and aren't in iCloud backups; deleting Brew removes them, so keep your originals. Deleting a file in Brew Music removes the song from Brew.")
                             .font(.brew(12)).foregroundStyle(Color.latte).fixedSize(horizontal:false,vertical:true).padding(.top,2)
                     }
                     Spacer()
@@ -183,7 +183,7 @@ struct MyMusicPanel:View {
                     Button("Sync now") { Task { if await mine.sync(force:true) { p.applyOwn() }; p.note(mine.problem ?? "Synced") } }
                         .font(.brew(14,"Bold")).disabled(mine.working)
                 }
-                Text("Your files stay on your devices; Brew never uploads them to the internet. Likes, plays, playlists and lyric files sync with your account, so the same song on your PC and here shares them. To have a song on both, add the file on both.")
+                Text("Your files stay on your devices. The one exception is a listening session you host: the songs you play are copied to the people in it and deleted when it ends. Likes, plays, playlists and lyric files sync with your account, so the same song on your PC and here shares them. To have a song on both, add the file on both.")
                     .font(.brew(13)).foregroundStyle(Color.latte)
                 if !big && mine.count > 0 {
                     Button("Remove all music from this iPhone",role:.destructive) { confirm = true }

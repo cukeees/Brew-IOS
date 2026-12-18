@@ -87,10 +87,54 @@ import CryptoKit
     nonisolated static func parseFileName(_ name:String,knownArtist:String) -> (title:String?,artist:String?) { BrewFiles.parseFileName(name,knownArtist:knownArtist) }
     nonisolated static func lyricModel(_ text:String) -> [String:Any]? { BrewFiles.lyricModel(text) }
     nonisolated static func number(_ v:Any?) -> Double { BrewFiles.number(v) }
+    // (build 41) songs added from now on are kept where people can see them: Files → On My iPhone → Brew → Brew Music.
+    // Their Item.file is "v/<file name>". Songs added before stay inside Brew (Item.file is a bare name in files/).
+    nonisolated static let visibleName = "Brew Music"
+    nonisolated static var visible: URL {
+        let url = inbox.appendingPathComponent(visibleName,isDirectory:true)
+        if !FileManager.default.fileExists(atPath:url.path) {
+            try? FileManager.default.createDirectory(at:url,withIntermediateDirectories:true)
+            var values = URLResourceValues(); values.isExcludedFromBackup = true
+            var marked = url; try? marked.setResourceValues(values)
+        }
+        return url
+    }
+    nonisolated static func fileURL(_ file:String) -> URL {
+        file.hasPrefix("v/") ? visible.appendingPathComponent(String(file.dropFirst(2))) : folder.appendingPathComponent("files/" + file)
+    }
+    nonisolated static func freeName(_ origin:String,ext:String) -> String {
+        var base = (origin as NSString).deletingPathExtension.replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-")
+            .trimmingCharacters(in:.whitespacesAndNewlines)
+        if base.isEmpty || base.hasPrefix(".") { base = "Song" }
+        var name = base + "." + ext, n = 2
+        while FileManager.default.fileExists(atPath:visible.appendingPathComponent(name).path) { name = "\(base) \(n).\(ext)"; n += 1 }
+        return name
+    }
+    // A song whose file was renamed in the Files app is found again by its content; one that was deleted there leaves the library.
+    func tidyVisible() async -> Int {
+        guard account >= 0, !working else { return 0 }
+        let fm = FileManager.default
+        guard fm.fileExists(atPath:MyMusic.visible.path) else { return 0 }
+        var missing = saved.items.filter { $0.file.hasPrefix("v/") && !fm.fileExists(atPath:MyMusic.fileURL($0.file).path) }
+        guard !missing.isEmpty else { return 0 }
+        let known = Set(saved.items.map(\.file))
+        let all = (try? fm.contentsOfDirectory(at:MyMusic.visible,includingPropertiesForKeys:[.fileSizeKey],options:[.skipsHiddenFiles])) ?? []
+        for url in all where !known.contains("v/" + url.lastPathComponent) && MyMusic.audioTypes.contains(url.pathExtension.lowercased()) {
+            let size = Int64((try? url.resourceValues(forKeys:[.fileSizeKey]))?.fileSize ?? 0)
+            guard missing.contains(where: { $0.bytes == size && $0.sha != nil }), let sha = await MyMusic.sha256(url) else { continue }
+            if let m = missing.first(where: { $0.sha == sha }), let i = saved.items.firstIndex(where: { $0.id == m.id }) {
+                saved.items[i].file = "v/" + url.lastPathComponent
+                missing.removeAll { $0.id == m.id }
+            }
+        }
+        if missing.isEmpty { store() } else { remove(Set(missing.map(\.id))) }
+        return missing.count
+    }
+    var knownVisible: Set<String> { Set(saved.items.compactMap { $0.file.hasPrefix("v/") ? String($0.file.dropFirst(2)) : nil }) }
     private var indexFile: URL { MyMusic.folder.appendingPathComponent("library-\(account).json") }
     func file(_ id:String) -> URL? {
         guard MyMusic.isLocal(id), let item = saved.items.first(where: { $0.id == id }) else { return nil }
-        let url = MyMusic.folder.appendingPathComponent("files/" + item.file)
+        let url = MyMusic.fileURL(item.file)
         return FileManager.default.fileExists(atPath:url.path) ? url : nil
     }
     var count: Int { saved.items.count }
@@ -205,7 +249,7 @@ import CryptoKit
     }
     private func wipe(_ item:Item) {
         let fm = FileManager.default
-        try? fm.removeItem(at:MyMusic.folder.appendingPathComponent("files/" + item.file))
+        try? fm.removeItem(at:MyMusic.fileURL(item.file))
         try? fm.removeItem(at:MyMusic.lyricsFile(item.id))
         if let key = item.cover, !saved.items.contains(where: { $0.cover == key && $0.id != item.id }) {
             for large in [true,false] { try? fm.removeItem(at:MyMusic.folder.appendingPathComponent("covers/" + Downloads.safe(key) + (large ? ".jpg" : ".t.jpg"))) }
@@ -219,7 +263,7 @@ import CryptoKit
         let base: [UTType] = [.audio,.folder,.plainText]
         return base + ["lrc","flac","m4a"].compactMap { UTType(filenameExtension:$0) }
     }
-    struct Report { var added = 0, same = 0, failed = 0, lyrics = 0 }
+    struct Report { var added = 0, same = 0, failed = 0, lyrics = 0, gone = 0 }
 
     // urls come from the Files picker: single files and/or folders (looked through, sub-folders too).
     func add(_ urls:[URL]) async -> Report {
@@ -268,12 +312,16 @@ import CryptoKit
         let origin = url.lastPathComponent
         let uuid = UUID().uuidString.lowercased()
         let id = "f:" + uuid
-        let name = Downloads.safe(id) + "." + ext
-        let target = MyMusic.folder.appendingPathComponent("files/" + name)
+        // (build 41) the file goes to the visible Brew Music folder under its own name; one already lying there stays where it is
+        let inPlace = url.deletingLastPathComponent().standardizedFileURL.path == MyMusic.visible.standardizedFileURL.path
+        let shown = inPlace ? url.lastPathComponent : MyMusic.freeName(origin,ext:ext)
+        let name = "v/" + shown
+        let target = MyMusic.visible.appendingPathComponent(shown)
         // (6.3) files received over Wi-Fi or dropped into Brew's own Files folder are moved, not copied (no second copy on the phone)
         let adopt = MyMusic.adoptable(url)
         do {
-            if adopt {
+            if inPlace {
+            } else if adopt {
                 try await Task.detached(priority:.userInitiated) { try? FileManager.default.removeItem(at:target); try FileManager.default.moveItem(at:url,to:target) }.value
             } else {
                 // Files can live in iCloud Drive: NSFileCoordinator downloads them first. Copying runs off the main thread.
@@ -318,7 +366,7 @@ import CryptoKit
         if saved.items.contains(where: { $0.sha == sha }) { return true }
         let candidates = saved.items.filter { $0.sha == nil && $0.bytes == bytes }.map { ($0.id,$0.file) }
         for (id,file) in candidates {
-            guard let old = await MyMusic.sha256(MyMusic.folder.appendingPathComponent("files/" + file)) else { continue }
+            guard let old = await MyMusic.sha256(MyMusic.fileURL(file)) else { continue }
             if let i = saved.items.firstIndex(where: { $0.id == id }) { saved.items[i].sha = old }
             if old == sha { return true }
         }
@@ -358,12 +406,14 @@ import CryptoKit
         try? FileManager.default.moveItem(at:file,to:dest)
     }
     // music in the inbox that has stopped growing (a copy from the computer may still be on its way)
-    nonisolated static func inboxFiles() async -> [URL] {
+    nonisolated static func inboxFiles(known:Set<String> = []) async -> [URL] {
+        let visiblePath = visible.standardizedFileURL.path
         func scan() -> [URL: Int64] {
             var out = [URL: Int64]()
             let walk = FileManager.default.enumerator(at:inbox,includingPropertiesForKeys:[.isRegularFileKey,.fileSizeKey],options:[.skipsHiddenFiles])
             while let url = walk?.nextObject() as? URL {
                 if url.pathComponents.contains(asideName) { walk?.skipDescendants(); continue }
+                if url.deletingLastPathComponent().standardizedFileURL.path == visiblePath && known.contains(url.lastPathComponent) { continue }
                 let ext = url.pathExtension.lowercased()
                 guard audioTypes.contains(ext) || lyricTypes.contains(ext),
                       let v = try? url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey]), v.isRegularFile == true else { continue }
@@ -379,14 +429,16 @@ import CryptoKit
     }
     func importInbox() async -> Report? {
         guard account >= 0, !working else { return nil }
-        let files = await MyMusic.inboxFiles()
-        guard !files.isEmpty else { return nil }
-        let r = await add(files)
+        let gone = await tidyVisible()
+        let files = await MyMusic.inboxFiles(known:knownVisible)
+        guard !files.isEmpty else { return gone > 0 ? Report(gone:gone) : nil }
+        var r = await add(files)
+        r.gone = gone
         // lyric files that found their song are moved away; ones that didn't stay for next time
         for url in attachedLyrics where MyMusic.isInInbox(url) { try? FileManager.default.removeItem(at:url) }
         // empty album folders left behind
         if let dirs = try? FileManager.default.contentsOfDirectory(at:MyMusic.inbox,includingPropertiesForKeys:[.isDirectoryKey]) {
-            for d in dirs where d.lastPathComponent != MyMusic.asideName && (try? d.resourceValues(forKeys:[.isDirectoryKey]))?.isDirectory == true {
+            for d in dirs where d.lastPathComponent != MyMusic.asideName && d.lastPathComponent != MyMusic.visibleName && (try? d.resourceValues(forKeys:[.isDirectoryKey]))?.isDirectory == true {
                 if (FileManager.default.enumerator(at:d,includingPropertiesForKeys:nil,options:[.skipsHiddenFiles])?.nextObject()) == nil { try? FileManager.default.removeItem(at:d) }
             }
         }
