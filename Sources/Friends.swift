@@ -538,6 +538,19 @@ struct ProfileScreen:View {
     /// (build 40) how much of the host's copy is here, 0 to 1, while this iPhone waits for it; -1 when it isn't waiting
     @Published var gettingPart = -1.0
     private var wantFp = "", liveFallback = false
+    /// (build 40) the connection is too slow for listening together to feel right: said once in a while as a note,
+    /// and shown in the session for as long as it lasts
+    @Published var slowNet = false
+    private var slowHits = 0, waitSince:Date?, slowSaid = Date.distantPast
+    private func judgeConnection(_ p:Player) {
+        if wantFp.isEmpty { waitSince = nil } else if waitSince == nil { waitSince = Date() }
+        let waiting = waitSince.map { Date().timeIntervalSince($0) > 8 } ?? false // a copy that takes more than 8 seconds
+        let bad = waiting || (!host && lag > 0.5)                                  // or answers that take more than a second
+        slowHits = bad ? min(slowHits + 1,4) : max(slowHits - 1,0)
+        let slow = waiting || slowHits >= 2
+        if slow != slowNet { slowNet = slow }
+        if slow, Date().timeIntervalSince(slowSaid) > 90 { slowSaid = Date(); p.note(waiting ? "Slow connection: the host's song is taking a while to arrive." : "Slow connection: listening together may lag.") }
+    }
     private var bridge = Set<String>(), slowSince:Date?, reload = ""
     private var localCopy = [String:(url:URL,type:String)](), fetchFailed = [String:Date]()
     private var shareTries = [String:Int]()
@@ -567,6 +580,7 @@ struct ProfileScreen:View {
     }
     private func tick1() async {
         guard let rid = id, let p = player else { return }
+        judgeConnection(p)
         do {
             let data:Data
             if host && otherDevice { if quiet("") { return }; data = try await API.call("/api/together/\(rid)") }
@@ -873,7 +887,7 @@ struct ProfileScreen:View {
     private func endCopies() {
         xSent = ""
         copy = false; files = [:]; extraFor = ""; sharing.removeAll(); shareFailed.removeAll(); shareTries.removeAll()
-        bridge.removeAll(); bridging = false; slowSince = nil; reload = ""; wantFp = ""; gettingPart = -1; liveFallback = false; localCopy.removeAll(); fetchFailed.removeAll(); members = []; hostId = 0
+        bridge.removeAll(); bridging = false; slowSince = nil; reload = ""; wantFp = ""; gettingPart = -1; liveFallback = false; slowNet = false; slowHits = 0; waitSince = nil; localCopy.removeAll(); fetchFailed.removeAll(); members = []; hostId = 0
         player?.dropSessionCopy() // (build 39) the host's song is gone from the player, not only paused
         extrasDone.removeAll(); firstSeen.removeAll(); nudgedAt = .distantPast; lag = 0.1; mineCount = -1
         TempSongs.clear()

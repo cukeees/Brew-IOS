@@ -7,7 +7,8 @@ import SwiftUI
 @MainActor func sessionStatus(_ t:Together,_ live:LiveSound) -> String {
     if t.song.isEmpty { return t.host ? "Play something: friends hear it with you." : "Waiting for the host to play something." }
     if t.host { return t.alone ? "Nobody else is here yet." : "Friends hear what you play." }
-    if t.gettingPart >= 0 { return "Getting the song from the host: \(Int(t.gettingPart * 100)) %. It starts when it's all here." } // (build 40)
+    if t.gettingPart >= 0 { return "Getting the song from the host: \(Int(t.gettingPart * 100)) %. " + (t.slowNet ? "The connection is slow, so this takes a moment." : "It starts when it's all here.") } // (build 40)
+    if t.slowNet { return "Slow connection: you may be a moment behind the host." }
     if t.bridging { return live.state == "on" ? "Slow connection: live sound until the copy is here." : "Slow connection: fetching the host's copy…" }
     if t.copy { return "You hear the host's copy, for this session only." }
     if t.missing { return live.state == "on" ? "Live sound until the host's copy is here." : "Getting the host's copy…" }
