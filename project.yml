@@ -33,6 +33,10 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         NSLocalNetworkUsageDescription: Brew receives music from your computer over your home Wi-Fi when you choose Copy from computer. Nothing is sent to the internet.
+        # (build 31) Apple asks for these because the live-sound library (WebRTC) contains camera and microphone code.
+        # Brew uses neither: live sound sends the music that plays, never the microphone.
+        NSCameraUsageDescription: Brew doesn't use your camera. The library Brew uses for listening together can work with cameras, so Apple asks for this text, but Brew never turns the camera on.
+        NSMicrophoneUsageDescription: Brew doesn't record you. When you listen together, Brew sends the music that's playing, never your microphone.
         ITSAppUsesNonExemptEncryption: false
         # (build 27) the Brew server this build talks to. For a test build against staging, change it to
         # https://cukees-staging.saltysimonx.workers.dev and change it back before a real release.
