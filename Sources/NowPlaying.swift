@@ -275,7 +275,7 @@ struct LyricView: View {
         status = "Looking for lyrics…"
         var parts = URLComponents()
         parts.path = "/api/lookup-lyrics"
-        parts.queryItems = MyMusic.isLocal(song.id)
+        parts.queryItems = MyMusic.isLocal(song.id) || BrewFiles.isCloud(song.id)
             ? [URLQueryItem(name:"title",value:song.title),URLQueryItem(name:"artist",value:song.artist)]
             : [URLQueryItem(name:"id",value:song.id)]
         guard let path = parts.string, let data = try? await API.call(path),
@@ -498,7 +498,7 @@ struct LyricView: View {
                 // Downloaded lyrics when there's no internet.
                 let data:Data
                 if let mine = MyMusic.lyrics(song.id) { data = mine }
-                else { do { data = try await API.call("/api/lyrics/" + song.id) }
+                else { do { data = try await API.call(API.lyricsPath(song.id)) }
                 catch {
                     guard let local = Downloads.localLyrics(song.id) else { throw error }
                     data = local

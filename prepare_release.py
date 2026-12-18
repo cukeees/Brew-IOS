@@ -47,7 +47,8 @@ def prepare(root,with_widgets):
         prints &= available
         ids[widget] = uid
     else:
-        project = project[:project.index("    dependencies:")] + project[project.index("\nschemes:"):]
+        # without widgets: drop the widget target, keep the WebRTC library (live sound, build 27)
+        project = project[:project.index("    dependencies:")] + "    dependencies:\n      - package: WebRTC" + project[project.index("\nschemes:"):]
     if not prints:
         raise ValueError("Choose the same Apple Distribution certificate for both profiles")
     for app,profile in ids.items():

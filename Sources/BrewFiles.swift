@@ -24,6 +24,16 @@ enum BrewFiles {
         return url
     }()
     static func isLocal(_ id:String) -> Bool { id.hasPrefix("f:") }
+    // (6.9) a song kept in your private Brew cloud: "p" + the 16 letters of its fingerprint, the same id as on cukees.com.
+    // It streams from /m/p/<16 letters> and its cover is /m/c/p-<16 letters>; only your own account can open either.
+    static func isCloud(_ id:String) -> Bool {
+        id.count == 17 && id.hasPrefix("p") && id.dropFirst().allSatisfy { $0.isHexDigit }
+    }
+    static func cloudFingerprint(_ id:String) -> String? { isCloud(id) ? "t:" + String(id.dropFirst()) : nil }
+    static func cloudID(_ fp:String) -> String? {
+        let id = "p" + String(fp.dropFirst(2))
+        return fp.hasPrefix("t:") && isCloud(id) ? id : nil
+    }
     static func coverURL(_ key:String,large:Bool) -> URL? {
         guard key.hasPrefix("l_") else { return nil }
         let url = folder.appendingPathComponent("covers/" + BrewFiles.safe(key) + (large ? ".jpg" : ".t.jpg"))

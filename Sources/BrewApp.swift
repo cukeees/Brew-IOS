@@ -64,7 +64,7 @@ struct Root: View {
                                     .background(Color.rose,in:Capsule()).foregroundStyle(Color.roast)
                             }.disabled(password.isEmpty || p.busy)
                             // (6.4) forgot password: a recovery code on cukees.com sets a new one
-                            Button { inApp = URL(string:"https://cukees.com/login#forgot")! } label: {
+                            Button { inApp = URL(string:"https://cukees.com/login?app=ios#forgot")! } label: {
                                 Text("Forgot your password?").font(.brew(14,"Bold")).underline()
                             }.foregroundStyle(Color.latte)
                             Button {
@@ -77,7 +77,7 @@ struct Root: View {
                             Text("Three instrumentals, timed lyrics and a video. No account needed. Sample sessions don’t save changes.").font(.brew(14)).foregroundStyle(Color.latte)
                             VStack(spacing:6) {
                                 Text("New to Brew?").font(.brew(15,"Bold"))
-                                Button { inApp = URL(string:"https://cukees.com/signup")! } label: {
+                                Button { inApp = URL(string:"https://cukees.com/signup?app=ios")! } label: {
                                     Text("Create a free account").font(.brew(15,"ExtraBold")).underline()
                                 }.foregroundStyle(Color.pale)
                                 Text("Free accounts play their own music files. Your songs stay on your devices; likes, playlists and lyrics sync.").font(.brew(12.5)).foregroundStyle(Color.latte)
@@ -110,6 +110,15 @@ struct Root: View {
             // From the Recently played widget: cukeesbrew://play/<song id>
             if route == "play", url.pathComponents.count > 1 {
                 p.route = "play:" + url.lastPathComponent
+                return
+            }
+            // (6.9 build 25) an invite link to a listening session: cukeesbrew://join/<session> (from cukees.com/j/<session>)
+            if route == "join", url.pathComponents.count > 1 {
+                let rid = url.lastPathComponent
+                if rid.range(of:"^g[A-Za-z0-9]{9}$",options:.regularExpression) != nil {
+                    Together.shared.player = p
+                    Task { await Together.shared.joinLink(rid) }
+                }
                 return
             }
             guard ["home","search","liked","shuffle","lyrics"].contains(route) else { return }

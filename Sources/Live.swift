@@ -10,7 +10,7 @@ extension Player {
                 let raw = try await API.call("/api/signal-ticket")
                 guard let info = try JSONSerialization.jsonObject(with:raw) as? [String:Any],
                       let ticket = info["ticket"] as? String else { return }
-                let socket = URLSession.shared.webSocketTask(with:URL(string:"wss://cukees.com/api/signal")!,protocols:["brew",ticket])
+                let socket = URLSession.shared.webSocketTask(with:URL(string:"wss://" + (API.root.host ?? "cukees.com") + "/api/signal")!,protocols:["brew",ticket])
                 defer { socket.cancel(with:.goingAway,reason:nil) }
                 socket.resume()
                 try await withTaskCancellationHandler(operation:{

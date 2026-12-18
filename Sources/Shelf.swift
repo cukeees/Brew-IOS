@@ -307,12 +307,25 @@ struct Shelf: View {
         if let year = wrappedYear {
             WrappedBanner(year: year, hide: { withAnimation { hiddenYear = year } })
         }
+        if p.own && !p.songs.isEmpty {
+            GetStarted { step in
+                switch step {
+                case .music: tab = .upload
+                case .playlist: tab = .library; category = "Playlists"
+                case .look: tab = .settings
+                case .lyrics: p.route = "lyrics"
+                case .like: p.note("Tap the heart next to a song")
+                case .friends: break
+                }
+            }
+        }
         if p.songs.isEmpty && p.own {
             MyMusicPanel(big: true)
         } else if p.songs.isEmpty {
             ContentUnavailableView("Nothing brewing yet", systemImage: "music.note")
         } else {
             quickGrid
+            if !p.preview && !p.visitor && !p.sample { FriendsLink() }   // (6.9) friends on Home, not only under Library → Charts
             historyShelf(recent)
             Rediscover()
             newSongs
@@ -428,7 +441,7 @@ struct Shelf: View {
                     HStack {
                         Button { p.begin(queue,at:0,from:card.name) } label: { Glyph("play").foregroundStyle(Color.ink).frame(width:44,height:44).background(Color.rose,in:Circle()) }.accessibilityLabel("Play")
                         Button { p.begin(queue,at:0,from:card.name,shuffle:true) } label: { Glyph("shuffle").frame(width:44,height:44) }.accessibilityLabel("Shuffle")
-                        if !p.guest && !p.own { DownloadButton(tracks:card.tracks) }
+                        if !p.guest && (!p.own || p.hasCloud) { DownloadButton(tracks:card.tracks) }
                     }.disabled(card.tracks.isEmpty)
                 }
             }

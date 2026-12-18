@@ -28,6 +28,23 @@ import CryptoKit
         var fp: String
         var sha: String? = nil  // (6.3) SHA-256 of the file: the same bytes are the same song, whatever the file is called
     }
+    // (6.9) A song in your private cloud (sent up from Brew on your computer). It streams, and can be downloaded.
+    struct CloudSong: Codable, Equatable {
+        var fp: String          // "t:<16 letters>", the same fingerprint as the song has on your computer
+        var title: String
+        var artist: String
+        var album: String
+        var albumArtist: String
+        var genre: String
+        var year: String
+        var track: Int
+        var disc: Int
+        var duration: Double
+        var cover: Bool
+        var bytes: Int64
+        var added: Double
+    }
+    struct CloudRoom: Codable, Equatable { var used: Int64 = 0; var limit: Int64 = 0; var running = false; var ending = false; var until = 0.0 }
     struct Mark: Codable { var lk = false; var la = 0.0; var pc = 0; var lp = 0.0 }
     struct PlaylistEntry: Codable { var id: String; var name: String; var fps: [String]; var at: Double; var made: Double }
     struct Saved: Codable {
@@ -41,6 +58,8 @@ import CryptoKit
         var since = 0.0
         var after = ""
         var art: [String:String]? = nil   // (6.3) fingerprint → the custom cover (picture hash) already shown here. Optional: older saved files decode as before
+        var cloud: [CloudSong]? = nil     // (6.9) your cloud songs, kept so downloaded ones still show with no internet
+        var room: CloudRoom? = nil        // (6.9) how full your cloud is
     }
 
     @Published private(set) var saved = Saved()
@@ -53,6 +72,9 @@ import CryptoKit
     private var soonTask: Task<Void,Never>?
     private var lastPull = Date.distantPast
     private(set) var attachedLyrics = Set<URL>()
+    // (6.9) set when signing in: the account has cloud songs to show
+    var cloudOn = false
+    private var lastCloud = Date.distantPast
 
     // ---------------- where things live (BrewFiles.swift) ----------------
     nonisolated static var folder: URL { BrewFiles.folder }
@@ -73,14 +95,22 @@ import CryptoKit
     }
     var count: Int { saved.items.count }
     var bytes: Int64 { saved.items.reduce(0) { $0 + $1.bytes } }
+    // (6.9) cloud songs that aren't on this iPhone as a file already (the same song is shown once)
+    var cloudSongs: [CloudSong] {
+        guard let all = saved.cloud, !all.isEmpty else { return [] }
+        let here = Set(saved.items.map(\.fp))
+        return all.filter { !here.contains($0.fp) }
+    }
+    var cloudCount: Int { saved.cloud?.count ?? 0 }
+    var room: CloudRoom? { saved.room }
 
     func open(_ id:Int) {
         guard id != account else { return }
         account = id
         saved = (try? Data(contentsOf:indexFile)).flatMap { try? JSONDecoder().decode(Saved.self,from:$0) } ?? Saved()
-        syncedAt = nil; lastPull = .distantPast; problem = nil
+        syncedAt = nil; lastPull = .distantPast; lastCloud = .distantPast; problem = nil
     }
-    func close() { soonTask?.cancel(); account = -1; saved = Saved(); syncedAt = nil }
+    func close() { soonTask?.cancel(); account = -1; saved = Saved(); syncedAt = nil; cloudOn = false; lastCloud = .distantPast }
     private func store() {
         guard account >= 0, let data = try? JSONEncoder().encode(saved) else { return }
         try? data.write(to:indexFile,options:.atomic)
@@ -88,24 +118,46 @@ import CryptoKit
 
     // ---------------- what the player shows ----------------
     var songs: [Song] {
-        saved.items.map { item in
+        let files: [Song] = saved.items.map { item -> Song in
             var meta = Song.Meta(title:item.title,artist:item.artist,album:item.album.isEmpty ? nil : item.album,lyricsOffset:nil)
             meta.duration = item.duration > 0 ? item.duration : nil
             var song = Song(id:item.id,akey:"",cover:item.cover,m:meta,addedAt:item.added)
             song.hasLyrics = item.lyrics
             return song
         }
+        let cloud: [Song] = cloudSongs.compactMap { c -> Song? in
+            guard let id = BrewFiles.cloudID(c.fp) else { return nil }
+            var meta = Song.Meta(title:c.title,artist:c.artist,album:c.album.isEmpty ? nil : c.album,lyricsOffset:nil)
+            meta.albumArtist = c.albumArtist.isEmpty ? nil : c.albumArtist
+            meta.genre = c.genre.isEmpty ? nil : c.genre
+            meta.year = c.year.isEmpty ? nil : c.year
+            meta.track = c.track > 0 ? c.track : nil
+            meta.disc = c.disc > 0 ? c.disc : nil
+            meta.duration = c.duration > 0 ? c.duration : nil
+            let tail = String(id.dropFirst())
+            var song = Song(id:id,akey:"p/" + tail,cover:c.cover ? "p-" + tail : nil,m:meta,addedAt:c.added)
+            song.hasLyrics = saved.lyr.contains(c.fp)
+            return song
+        }
+        return files + cloud
     }
     private var idsByFp: [String:[String]] {
         var out = [String:[String]]()
         for item in saved.items { out[item.fp,default:[]].append(item.id) }
+        for c in cloudSongs { if let id = BrewFiles.cloudID(c.fp) { out[c.fp,default:[]].append(id) } }
         return out
+    }
+    private func has(fp:String) -> Bool {
+        saved.items.contains { $0.fp == fp } || (saved.cloud ?? []).contains { $0.fp == fp }
     }
     var mixes: [Mix] {
         let map = idsByFp
         return saved.lists.map { list in Mix(id:list.id,name:list.name,ids:list.fps.compactMap { map[$0]?.first }) }
     }
-    func fp(of id:String) -> String? { saved.items.first { $0.id == id }?.fp }
+    func fp(of id:String) -> String? {
+        if let fp = BrewFiles.cloudFingerprint(id) { return (saved.cloud ?? []).contains { $0.fp == fp } ? fp : nil }
+        return saved.items.first { $0.id == id }?.fp
+    }
     func mark(_ id:String) -> Mark { fp(of:id).flatMap { saved.marks[$0] } ?? Mark() }
 
     // ---------------- changes made on this iPhone ----------------
@@ -366,7 +418,9 @@ import CryptoKit
         defer { working = false; store() }
         let mine = account
         do {
-            let changed = try await pull()
+            var changed = try await pull()
+            guard mine == account else { return false }
+            if await pullCloud(force:force) { changed = true }
             guard mine == account else { return false }
             try await push()
             guard mine == account else { return false }
@@ -441,6 +495,42 @@ import CryptoKit
         }
         return changed
     }
+    // (6.9) The list of your cloud songs. A failed request keeps the list from last time (so downloads keep playing).
+    private func pullCloud(force:Bool) async -> Bool {
+        guard cloudOn || cloudCount > 0 else { return false }
+        if !force && Date().timeIntervalSince(lastCloud) < 110 { return false }
+        let session = account
+        guard let raw = try? await API.call("/api/cloud"), session == account,
+              let page = try? JSONSerialization.jsonObject(with:raw) as? [String:Any],
+              let rows = page["files"] as? [[String:Any]] else { return false }
+        lastCloud = Date()
+        var list = [CloudSong]()
+        for row in rows {
+            guard let fp = row["fp"] as? String, BrewFiles.cloudID(fp) != nil else { continue }
+            let m = row["meta"] as? [String:Any] ?? [:]
+            func text(_ key:String) -> String {
+                if let s = m[key] as? String { return s.trimmingCharacters(in:.whitespacesAndNewlines) }
+                if let n = m[key] as? NSNumber { return n.stringValue }
+                return ""
+            }
+            let title = text("title").isEmpty ? ((row["name"] as? String) ?? "Untitled") : text("title")
+            list.append(CloudSong(fp:fp,title:title,artist:text("artist").isEmpty ? "Unknown artist" : text("artist"),album:text("album"),
+                                  albumArtist:text("albumArtist"),genre:text("genre"),year:text("year"),
+                                  track:Int(MyMusic.number(m["no"])),disc:Int(MyMusic.number(m["disc"])),duration:MyMusic.number(m["duration"]),
+                                  cover:(row["cover"] as? Bool) == true || MyMusic.number(row["cover"]) > 0,
+                                  bytes:Int64(MyMusic.number(row["size"])),added:MyMusic.number(row["at"])))
+        }
+        let room = CloudRoom(used:Int64(MyMusic.number(page["used"])),limit:Int64(MyMusic.number(page["limit"])),
+                             running:(page["plus"] as? Bool) == true,ending:(page["ending"] as? Bool) == true,until:MyMusic.number(page["until"]))
+        let before = saved.cloud ?? []
+        guard before != list || saved.room != room else { return false }
+        // songs taken out of the cloud: their downloads on this iPhone go too
+        let kept = Set(list.map(\.fp))
+        let gone = before.filter { !kept.contains($0.fp) }.compactMap { BrewFiles.cloudID($0.fp) }
+        if !gone.isEmpty { Downloads.shared.remove(ids:gone) }
+        saved.cloud = list; saved.room = room
+        return true
+    }
     private func takeMark(_ fp:String,_ d:[String:Any]) -> Bool {
         var m = saved.marks[fp] ?? Mark()
         let before = (m.lk,m.pc,m.lp)
@@ -450,7 +540,7 @@ import CryptoKit
         if m.pc > pc || m.lp > lp { saved.dirty.insert(fp) }   // this iPhone heard more: send it back up
         m.pc = max(m.pc,pc); m.lp = max(m.lp,lp)
         saved.marks[fp] = m
-        return before != (m.lk,m.pc,m.lp) && saved.items.contains { $0.fp == fp }
+        return before != (m.lk,m.pc,m.lp) && has(fp:fp)
     }
     private func takeList(_ id:String,_ d:[String:Any]) -> Bool {
         let at = MyMusic.number(d["at"])
@@ -505,14 +595,16 @@ import CryptoKit
                 } else { let at: Double = saved.gone[id] ?? MyMusic.now
                     entry["data"] = ["del":1,"at":at] as [String:Any] }
             } else {
-                guard let item = saved.items.first(where: { $0.fp == fp }) else { saved.dirty.remove(fp); continue }
+                let item = saved.items.first(where: { $0.fp == fp })
+                let cloud = item == nil ? (saved.cloud ?? []).first(where: { $0.fp == fp }) : nil   // (6.9) liked or played from the cloud
+                guard item != nil || cloud != nil else { saved.dirty.remove(fp); continue }
                 var data = saved.remote[fp].flatMap { try? JSONSerialization.jsonObject(with:Data($0.utf8)) as? [String:Any] } ?? [:]
                 let m = saved.marks[fp] ?? Mark()
-                data["ti"] = item.title; data["ar"] = item.artist; data["al"] = item.album
-                data["du"] = (item.duration * 10).rounded() / 10
+                data["ti"] = item?.title ?? cloud?.title ?? ""; data["ar"] = item?.artist ?? cloud?.artist ?? ""; data["al"] = item?.album ?? cloud?.album ?? ""
+                data["du"] = ((item?.duration ?? cloud?.duration ?? 0) * 10).rounded() / 10
                 data["lk"] = m.lk ? 1 : 0; data["la"] = m.la; data["pc"] = m.pc; data["lp"] = m.lp
                 entry["data"] = data
-                if item.lyrics && !item.lyricsSent, let raw = MyMusic.lyrics(item.id),
+                if let item, item.lyrics && !item.lyricsSent, let raw = MyMusic.lyrics(item.id),
                    let lyrics = try? JSONSerialization.jsonObject(with:raw), raw.count < 290_000 {
                     entry["lyrics"] = lyrics
                     size += raw.count

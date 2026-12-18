@@ -179,7 +179,7 @@ struct ListeningSettings:View {
             }.padding().background(Color.mocha,in:RoundedRectangle(cornerRadius:16))
             if !p.visitor { DiscordSettings() }
             RecapShortcut()
-            if p.own { MyMusicPanel() } else if !p.guest { DownloadSettings() }
+            if p.own { CloudPanel(); MyMusicPanel() } else if !p.guest { DownloadSettings() }
             AccountSettings()
             BrewExtras()
             Link("Brew on the web · cukees.com ↗",destination:URL(string:"https://cukees.com/app")!).foregroundStyle(Color.pale)

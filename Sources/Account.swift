@@ -10,7 +10,7 @@ extension Player {
     // Apple asks apps with sign-up to let people delete their account from inside the app.
     func deleteAccount(password:String) async throws {
         _ = try await API.call("/api/me",["password":password],method:"DELETE")
-        if own { MyMusic.shared.removeAll() }
+        if own { MyMusic.shared.removeAll(); Downloads.shared.removeCloud() }
         reset()
     }
     func removeOwn(_ ids:Set<String>) {
@@ -106,6 +106,7 @@ private struct DeleteAccountSheet:View {
                 Section {
                     Text("This closes your Brew account for good: your username, likes, plays, playlists and synced lyrics are deleted from cukees.com.")
                     if p.own { Text("The music Brew copied onto this iPhone is removed too. The originals in the Files app are not touched.") }
+                    if p.hasCloud { Text("The songs in your cloud are deleted as well, and a running subscription is cancelled.") }
                     SecureField("Your password",text:$password).textContentType(.password)
                 }
                 if let problem { Text(problem).foregroundStyle(Color.rose) }

@@ -21,7 +21,9 @@ struct SocialData:Decodable {
     let room:String?; let me:Me; let friends:[Friend]; let incoming:[Person]; let outgoing:[Person]; let reacts:[React]
 }
 struct ProfileData:Decodable {
-    struct User:Decodable { let id:Int; let username:String; let name:String; let animal:String?; let bio:String; let streak:Int; let best:Int; let `self`:Bool; let friend:Bool; let requested:Bool; let asked:Bool }
+    struct User:Decodable { let id:Int; let username:String; let name:String; let animal:String?; let bio:String; let streak:Int; let best:Int; let `self`:Bool; let friend:Bool; let requested:Bool; let asked:Bool
+        // (6.9 build 21) badges ("staff", "plus", "donator", "nitro", "bughunter", "alpha", "top10") and the profile colour ("#rrggbb")
+        var badges:[String]? = nil; var tint:String? = nil }
     struct Song:Decodable { let title:String; let artist:String; let plays:Int? }
     struct Artist:Decodable { let name:String; let plays:Int }
     struct Album:Decodable { let title:String; let artist:String; let plays:Int }
@@ -67,6 +69,8 @@ struct FriendsScreen:View {
     @EnvironmentObject var p:Player
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var together = Together.shared
+    @ObservedObject private var live = LiveSound.shared
+    @ObservedObject private var liveHost = LiveHost.shared
     @State private var data:SocialData?
     @State private var error = ""
     @State private var addName = ""
@@ -116,9 +120,38 @@ struct FriendsScreen:View {
                     Section("Listen together") {
                         if together.id != nil {
                             HStack { Text(together.host ? "You're hosting." : "You're listening together."); Spacer(); Button(together.host ? "End" : "Leave",role:.destructive) { together.leave() } }
+                            if !together.song.isEmpty { Text(together.song).font(.brew(15)) }
+                            if !together.host && together.missing && !together.song.isEmpty {
+                                // (build 26) no copy of this song on the phone: the host's sound, live
+                                Text(live.state == "on" ? "🔊 You don't have this song, so you hear the host's sound live."
+                                     : live.state == "full" ? "You don't have this song, and the session's live sound is full right now."
+                                     : !together.hostLive ? "You don't have this song. The host isn't sending live sound, so you follow along without sound."
+                                     : live.state == "retry" ? "Live sound dropped. Connecting again…"
+                                     : "Connecting to the host's sound…")
+                                    .font(.brew(12.5)).foregroundStyle(Color.latte)
+                            } else if together.host && together.otherDevice {
+                                // (build 27) only one device hosts
+                                HStack {
+                                    Text("You're hosting this session from another device. What plays here isn't sent.").font(.brew(12.5)).foregroundStyle(Color.latte)
+                                    Spacer()
+                                    Button("Host from here") { together.hostHere() }.buttonStyle(.bordered)
+                                }
+                            } else if together.host {
+                                // (build 27) friends without the song hear this iPhone live
+                                Toggle(isOn:$liveHost.on) {
+                                    VStack(alignment:.leading,spacing:2) {
+                                        Text("Live sound")
+                                        Text(!liveHost.on ? "Off: friends need their own copy of the song."
+                                             : liveHost.state == "on" ? "🔊 Friends without the song hear yours live."
+                                             : liveHost.state == "no" ? "Live sound isn't available right now."
+                                             : liveHost.state == "retry" ? "Live sound dropped. Connecting again…"
+                                             : "Starting live sound…").font(.brew(12.5)).foregroundStyle(Color.latte)
+                                    }
+                                }
+                            }
                         } else {
                             Button("Start a session") { Task { await together.start(p) } }
-                            Text("Friends who join hear the same song from their own copy, in sync. Nothing is sent between phones.").font(.brew(12.5)).foregroundStyle(Color.latte)
+                            Text("Join a friend's session and you hear what they play: your own copy if you have the song, their sound live if you don't.").font(.brew(12.5)).foregroundStyle(Color.latte)
                         }
                     }
 
@@ -208,10 +241,12 @@ struct ProfileScreen:View {
                         Face(name:d.user.username,animal:d.user.animal,size:64)
                         VStack(alignment:.leading,spacing:3) {
                             Text("@" + d.user.username).font(.brew(22,"ExtraBold"))
+                            BadgeRow(ids:d.user.badges ?? [])
                             if !d.user.bio.isEmpty { Text(d.user.bio).font(.brew(14)).foregroundStyle(Color.latte) }
                             if d.user.streak > 1 { Text("🔥 \(d.user.streak) days · longest \(d.user.best)").font(.brew(12.5)).foregroundStyle(Color.latte) }
                         }
-                    }
+                    }.padding(.vertical,10)
+                    .listRowBackground(ProfileWaves(tint:BadgeRow.tint(d.user.tint)))   // (6.9 build 21) brown on top, waves in the profile colour below
                     if !d.user.`self` {
                         if d.user.friend { Button("Remove friend",role:.destructive) { Task { await act("/api/social/remove",["id":d.user.id],ok:"Removed") } } }
                         else if d.user.asked { Button("Accept request") { Task { await act("/api/social/accept",["id":d.user.id],ok:"You're friends now") } } }
@@ -284,6 +319,16 @@ struct ProfileScreen:View {
     @Published var host = false
     @Published var song:String = ""
     @Published var missing = false
+    /// (build 26) true while the host's Brew sends its sound live (so a friend without the song can hear it)
+    @Published var hostLive = false
+    /// (build 27) another of my devices hosts this session (only one device hosts at a time)
+    @Published var otherDevice = false
+    private var take = false
+    private var n = 0
+    /// this app's own id, so cukees.com can tell my devices apart
+    static let device:String = { let c = Array("abcdefghijklmnopqrstuvwxyz0123456789"); return String((0..<16).map { _ in c[Int.random(in:0..<c.count)] }) }()
+    /// "Host from here": this iPhone takes over from my other device
+    func hostHere() { otherDevice = false; take = true; sent = nil; Task { await tick() } }
     weak var player:Player?
     private var timer:Timer?
     private var sent:[String:Any]?
@@ -296,36 +341,54 @@ struct ProfileScreen:View {
         begin(rid,host:true)
     }
     func join(_ rid:String) { begin(rid,host:false) }
+    /// (6.9 build 25) Came through an invite link: the server lets this account in (also when it isn't the host's friend), then join.
+    func joinLink(_ rid:String) async {
+        guard (try? await API.call("/api/together/\(rid)/join",[:])) != nil else { return }
+        join(rid)
+    }
     private func begin(_ rid:String,host:Bool) {
-        timer?.invalidate(); id = rid; self.host = host; sent = nil; lastKey = ""
+        timer?.invalidate(); id = rid; self.host = host; sent = nil; lastKey = ""; otherDevice = false; take = false
+        LiveHost.shared.player = player
         timer = Timer.scheduledTimer(withTimeInterval:host ? 1.5 : 2.5,repeats:true) { [weak self] _ in Task { @MainActor in await self?.tick() } }
         Task { await tick() }
     }
     func leave() {
         if let rid = id { Task { _ = try? await API.call("/api/together/\(rid)/leave",[:]) } }
-        timer?.invalidate(); timer = nil; id = nil; song = ""
+        timer?.invalidate(); timer = nil; id = nil; song = ""; missing = false; hostLive = false; otherDevice = false
+        LiveSound.shared.stop(); LiveHost.shared.stop(tell:false) // the session ends anyway
     }
     private func tick() async {
         guard let rid = id, let p = player else { return }
         do {
             let data:Data
-            if host {
+            if host && otherDevice { data = try await API.call("/api/together/\(rid)") }
+            else if host {
                 var s:[String:Any]? = nil
                 if let cur = p.current { s = ["title":cur.title,"artist":cur.artist,"dur":p.duration,"pos":p.seconds,"playing":p.playing] }
                 let old = sent
                 let expect = (old?["pos"] as? Double ?? 0) + ((old?["playing"] as? Bool ?? false) ? Date().timeIntervalSince(sentAt) : 0)
                 let changed = (old == nil) != (s == nil) || (s?["title"] as? String) != (old?["title"] as? String) || (s?["playing"] as? Bool) != (old?["playing"] as? Bool) || abs((s?["pos"] as? Double ?? 0) - expect) > 2.5
-                if changed || Date().timeIntervalSince(sentAt) > 8 { let value:Any = s != nil ? s! : NSNull(); data = try await API.call("/api/together/\(rid)",["song":value]); sent = s; sentAt = Date() }
+                if changed || Date().timeIntervalSince(sentAt) > 8 { let value:Any = s != nil ? s! : NSNull(); n = max(Int(Date().timeIntervalSince1970 * 1000),n + 1)
+                    let t = take; take = false
+                    data = try await API.call("/api/together/\(rid)",["song":value,"n":n,"dev":Together.device,"take":t]); sent = s; sentAt = Date() } // n only goes up: a late message can't bring an old song back
                 else { data = try await API.call("/api/together/\(rid)") }
             } else { data = try await API.call("/api/together/\(rid)") }
             guard let j = try JSONSerialization.jsonObject(with:data) as? [String:Any] else { return }
             if let s = j["song"] as? [String:Any], let t = s["title"] as? String, let a = s["artist"] as? String {
                 song = "\(t) — \(a)"
                 if !host { follow(p,s,t,a,now:j["now"] as? Double ?? Date().timeIntervalSince1970 * 1000) }
-            } else { song = "" }
+            } else { song = ""; missing = false }
+            // (build 26) live sound: without the song on this phone, hear the host's sound instead of silence
+            guard id == rid else { return }
+            let live = j["live"] as? String
+            hostLive = live != nil
+            LiveSound.shared.sync(room:rid,live:live,want:!host && missing && !song.isEmpty)
+            if host { LiveHost.shared.sync(room:rid,canLive:(j["canLive"] as? Bool ?? false) && !otherDevice) } // (build 27) friends hear this iPhone
+        } catch let e as NSError where e.code == 409 && host {
+            if !otherDevice { otherDevice = true; LiveHost.shared.stop(tell:false) } // another of my devices hosts: just look
         } catch {
             let code = (error as NSError).code
-            if code == 404 || code == 403 { timer?.invalidate(); timer = nil; id = nil; song = "" }
+            if code == 404 || code == 403 { timer?.invalidate(); timer = nil; id = nil; song = ""; missing = false; hostLive = false; LiveSound.shared.stop(); LiveHost.shared.stop(tell:false) }
         }
     }
     private func follow(_ p:Player,_ s:[String:Any],_ title:String,_ artist:String,now:Double) {
