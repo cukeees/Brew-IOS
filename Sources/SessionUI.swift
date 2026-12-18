@@ -13,6 +13,28 @@ import SwiftUI
     return "Your own copy, in sync with the host."
 }
 
+/// (build 34) the people listening with you, as overlapping faces
+struct SessionFaces:View {
+    @ObservedObject private var together = Together.shared
+    var size:CGFloat = 26
+    var max = 4
+    var body:some View {
+        let others = together.members.filter { $0.id != together.myUser }
+        if !others.isEmpty {
+            HStack(spacing:-size * 0.32) {
+                ForEach(others.prefix(max)) { m in
+                    Face(name:m.username,animal:m.animal,size:size,id:m.id,av:m.av)
+                        .background(Color.roast,in:Circle()).overlay(Circle().stroke(Color.roast,lineWidth:1.5))
+                }
+                if others.count > max {
+                    Text("+\(others.count - max)").font(.brew(size * 0.4,"ExtraBold")).foregroundStyle(Color.cream)
+                        .frame(width:size,height:size).background(Color.mocha,in:Circle()).overlay(Circle().stroke(Color.roast,lineWidth:1.5))
+                }
+            }.accessibilityLabel(others.map { "@" + $0.username }.joined(separator:", "))
+        }
+    }
+}
+
 struct SessionBar:View {
     @EnvironmentObject private var p:Player
     @ObservedObject private var together = Together.shared
@@ -31,6 +53,7 @@ struct SessionBar:View {
                 Text(sessionStatus(together,live)).font(.brew(11.5)).foregroundStyle(Color.cream.opacity(0.75)).lineLimit(1)
             }
             Spacer(minLength:4)
+            SessionFaces(size:26,max:3)
             Button(together.host ? "End" : "Leave") { if together.host && together.members.count > 1 { ending = true } else { together.leave(); Haptics.tap() } }
                 .font(.brew(13,"ExtraBold")).foregroundStyle(Color.cream)
                 .padding(.horizontal,14).frame(height:34).background(Color.cream.opacity(0.16),in:Capsule())

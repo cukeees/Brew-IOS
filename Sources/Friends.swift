@@ -74,6 +74,7 @@ struct FriendsLink:View {
 }
 
 struct FriendsScreen:View {
+    var embedded = false // (build 34) shown as a tab: no close button, the app's own background
     @EnvironmentObject var p:Player
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var together = Together.shared
@@ -137,7 +138,7 @@ struct FriendsScreen:View {
                     HStack {
                         Text("Friends").font(.custom("BagelFatOne-Regular",size:38)).foregroundStyle(Color.cream)
                         Spacer()
-                        Button { dismiss() } label: { Image(systemName:"xmark").font(.system(size:15,weight:.bold)).frame(width:36,height:36).background(Color.cream.opacity(0.08),in:Circle()) }.buttonStyle(.plain)
+                        if !embedded { Button { dismiss() } label: { Image(systemName:"xmark").font(.system(size:15,weight:.bold)).frame(width:36,height:36).background(Color.cream.opacity(0.08),in:Circle()) }.buttonStyle(.plain) }
                     }
                     if !net.online { OfflineNote(text:"Friends and listening together need the internet.") }
                     if let d = data { content(d) }
@@ -214,7 +215,7 @@ struct FriendsScreen:View {
                     Text(f.live.map { "\($0.title) — \($0.artist)" } ?? "Join the session").font(.brew(13)).foregroundStyle(Color.latte).lineLimit(1)
                 }
                 Spacer()
-                Button("Join") { if let r = f.room { together.player = p; together.join(r); Haptics.tap(); dismiss() } }
+                Button("Join") { if let r = f.room { together.player = p; together.join(r); Haptics.tap(); if !embedded { dismiss() } } }
                     .font(.brew(14,"ExtraBold")).foregroundStyle(Color.ink).padding(.horizontal,16).padding(.vertical,9).background(Color.rose,in:Capsule()).buttonStyle(.plain)
             }
             .padding(14).background(LinearGradient(colors:[Color.rose.opacity(0.28),Color.mocha],startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:20,style:.continuous))
@@ -453,6 +454,7 @@ struct ProfileScreen:View {
     private var waiting:[(at:Date,text:String)] = []
     private var served:[[String:Any]] = []
     private var myId = 0
+    var myUser:Int { myId }
     /// Sends one line. Returns what went wrong, or nil.
     func say(_ text:String) async -> String? {
         guard let rid = id else { return nil }

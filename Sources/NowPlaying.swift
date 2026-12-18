@@ -42,10 +42,11 @@ struct NowPlaying: View {
                     if together.id != nil { // (build 33) the session, one tap away in the full player too
                         Button { session = true } label: {
                             HStack(spacing:8) {
+                                SessionFaces(size:24,max:4)
                                 Image(systemName:"person.2.wave.2.fill").font(.system(size:12,weight:.bold))
                                 Text(together.host ? "You're hosting" : together.hostName.isEmpty ? "Listening together" : "Listening with @\(together.hostName)").font(.brew(13,"ExtraBold")).lineLimit(1)
                                 Image(systemName:"chevron.up").font(.system(size:10,weight:.bold))
-                            }.foregroundStyle(Color.ink).padding(.horizontal,14).frame(height:30).background(Color.rose,in:Capsule())
+                            }.foregroundStyle(Color.ink).padding(.leading,5).padding(.trailing,14).frame(height:34).background(Color.rose,in:Capsule())
                         }.sheet(isPresented:$session) { SessionSheet().environmentObject(p) }
                     }
                     if mode == 1 { HStack { TrackLabel(song:t); Heart(song:t) } }

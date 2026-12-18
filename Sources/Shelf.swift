@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum BrewTab: String, CaseIterable {
-    case home, search, library, upload, settings
+    case home, search, friends, library, upload, settings // (build 34) Friends is a tab; Settings sits behind your letter at the top right
 }
 
 struct Shelf: View {
@@ -53,6 +53,9 @@ struct Shelf: View {
     }
     private var shelves:some View {
         VStack(spacing:0) {
+            if detail == nil && tab == .friends && friendsTab {
+                FriendsScreen(embedded:true).environmentObject(p).transition(.opacity) // (build 34) Friends as its own tab
+            } else {
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:0) {
                     if let selected = detail {
@@ -63,6 +66,7 @@ struct Shelf: View {
                         case .home: home
                         case .library: LibraryPage(category:$category,playlists:playlists,detail:$detail)
                         case .search: SearchPage(detail:$detail,recent:recent)
+                        case .friends: EmptyView()
                         case .settings: ListeningSettings().onDisappear { BrewLook.applyChosen() }
                         case .upload: if p.own { MyMusicPanel(big:true) } else { upload }
                         }
@@ -75,6 +79,7 @@ struct Shelf: View {
                     await Task { await p.refresh() }.value
                     await MainActor.run { Haptics.success() }
                 }
+            }
             if together.id != nil { SessionBar { p.sessionOpen = true }.transition(.move(edge:.bottom).combined(with:.opacity)) } // (build 33)
             if let t = p.current { mini(t).transition(.move(edge:.bottom).combined(with:.opacity)) }
             bar
@@ -106,7 +111,7 @@ struct Shelf: View {
                 NowPlaying().environmentObject(p)
             }
             .sheet(isPresented: $news) { WhatsNew().environmentObject(p) }
-            .sheet(isPresented: $p.friendsOpen) { FriendsScreen().environmentObject(p) } // (build 33) one place, opens from every page
+            .onChange(of: p.friendsOpen) { if p.friendsOpen { p.friendsOpen = false; detail = nil; tab = .friends } } // (build 34) "Friends" anywhere goes to the tab
             .sheet(isPresented: $p.sessionOpen) { SessionSheet().environmentObject(p) }
     }
 
@@ -230,7 +235,7 @@ struct Shelf: View {
         HStack {
             Text(tab == .home ? greeting : tab == .upload && p.own ? "Your music" : tab.rawValue.capitalized).font(.brew(28,"ExtraBold")).tracking(-0.55).lineLimit(1).minimumScaleFactor(0.7)
             Spacer()
-            if tab == .home || tab == .library {
+            if tab != .settings {
                 Button { tab = .settings } label: {
                     Text(String(p.name.prefix(1)).uppercased()).font(.brew(16,"ExtraBold")).foregroundStyle(Color.pale)
                         .frame(width:36,height:36).background(Color.mocha,in:Circle())
@@ -238,15 +243,20 @@ struct Shelf: View {
             }
         }.frame(minHeight:36).padding(.top,6).padding(.bottom,18)
     }
+    private var friendsTab:Bool { !p.preview && !p.visitor && !p.sample && !p.guest }
     var bar: some View {
         HStack(spacing:0) {
-            ForEach(BrewTab.allCases.filter { !p.guest || $0 != .upload },id:\.self) { item in
+            ForEach(BrewTab.allCases.filter { ($0 != .upload || !p.guest) && $0 != .settings && ($0 != .friends || friendsTab) },id:\.self) { item in
                 Button {
                     detail = nil
                     tab = item
                 } label: {
                     VStack(spacing:3) {
-                        Glyph(item.rawValue).symbolEffect(.bounce,value:!reduce && tab == item).foregroundStyle(tab == item ? Color.rose : .faded)
+                        Group {
+                            if item == .friends { Image(systemName:"person.2.fill").font(.system(size:18,weight:.semibold)).frame(width:22,height:22) }
+                            else { Glyph(item.rawValue) }
+                        }.symbolEffect(.bounce,value:!reduce && tab == item).foregroundStyle(tab == item ? Color.rose : .faded)
+                        .overlay(alignment:.topTrailing) { if item == .friends && together.id != nil { Circle().fill(Color.rose).frame(width:8,height:8).offset(x:6,y:-3) } }
                         Text(item == .upload && p.own ? "Add" : item.rawValue.capitalized).font(.brew(11)).foregroundStyle(tab == item ? Color.cream : .faded)
                     }.frame(maxWidth:.infinity).frame(height:62).contentShape(Rectangle())
                     .background {
@@ -335,7 +345,7 @@ struct Shelf: View {
             ContentUnavailableView("Nothing brewing yet", systemImage: "music.note")
         } else {
             quickGrid
-            if !p.preview && !p.visitor && !p.sample { FriendsLink() }   // (6.9) friends on Home, not only under Library → Charts
+            // (build 34) Friends has its own tab now
             historyShelf(recent)
             Rediscover()
             newSongs
