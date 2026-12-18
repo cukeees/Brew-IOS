@@ -52,9 +52,11 @@ section), `Player.swift` (taps on songs, `liveTaps()`), `Library.swift` (`API.ro
 - Testing against staging: in `project.yml` set `BrewServer: https://cukees-staging.saltysimonx.workers.dev`, build,
   test, and set it back to `https://cukees.com` before a real release.
 
-**Never compiled.** Things to watch on the first build:
-1. Compile errors in `LiveAudio.swift` / `LiveSound.swift`: the names of the WebRTC library's Swift API are written from
-   its headers, not tried. Send the errors.
+**Compiles (18 December 2026).** Branch `claude/build27-live-sound` of cukeees/Brew-IOS (made from
+`brew-6.3-wifi-transfer`), GitHub workflow "Brew iPhone preview": Release and Debug build for the simulator and the
+sample-library launch pass (run 50190259907). One fix was needed (the audio tap's creation type). Nothing was pushed to
+`main`, no TestFlight upload. Not yet run on a real iPhone: sound itself is untested. Things to watch:
+1. On a real iPhone: does a friend's live sound play, also with the screen locked; does hosting send sound.
 2. Sound quality when hosting: WebRTC may still apply voice processing (noise removal, loudness) to what is sent; the
    code asks it not to (`LiveRTC.music`). If music sounds squashed or quiet, say so.
 3. App Store export compliance: the app now contains WebRTC's own encryption (DTLS-SRTP). `ITSAppUsesNonExemptEncryption`
