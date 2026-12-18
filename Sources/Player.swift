@@ -76,6 +76,7 @@ import MediaPlayer
     @Published var current: Song? = nil {
         didSet {
             guard oldValue?.id != current?.id || oldValue?.cover != current?.cover else { return }
+            if oldValue?.id != current?.id { Together.shared.hostNow(flush:true) } // (build 35) friends hear about a new song at once
             artTask?.cancel()
             artwork = nil
             guard let song = current else { aura = nil; return }
@@ -875,6 +876,7 @@ import MediaPlayer
             Task { @MainActor in self?.seekUntil = .distantPast }
         }
         publish()
+        Together.shared.hostNow(flush:true) // (build 35)
     }
     let relay = PlaybackRelay()
     func pauseForHandoff() {
@@ -889,6 +891,7 @@ import MediaPlayer
         if audio.currentItem == nil { startFromSaved() }
         else if audio.rate > 0 { audio.pause() } else { BrewSounds.shared.stop(); audio.play() }
         playing = audio.rate > 0; publish()
+        Together.shared.hostNow(flush:!playing) // (build 35) a pause reaches friends at once, with no sound left over
     }
     /// (build 32) the end of a song whose file claims to be longer than it is: on to the next one, like a normal end
     private func endOfSong() {

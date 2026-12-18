@@ -224,7 +224,11 @@ import CryptoKit
     // urls come from the Files picker: single files and/or folders (looked through, sub-folders too).
     func add(_ urls:[URL]) async -> Report {
         var report = Report()
-        guard account >= 0, !working else { return report }
+        guard account >= 0 else { return report }
+        // (build 35) a sync that happens to run right now is waited for (before, the files you picked were dropped silently)
+        var waited = 0
+        while working && waited < 300 { try? await Task.sleep(for:.milliseconds(100)); waited += 1 }
+        guard !working else { return report }
         working = true
         defer { working = false; importing = ""; store() }
         var scoped = [URL]()

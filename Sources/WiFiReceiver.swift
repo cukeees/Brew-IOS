@@ -376,7 +376,18 @@ struct WiFiReceiveSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment:.leading,spacing:16) {
-                    Text("On your computer, open this address in a web browser (Chrome, Edge, Firefox, Safari):").font(.brew(15)).foregroundStyle(Color.latte)
+                    if wifi.address == nil, wifi.problem != nil {
+                        // (build 35) no Wi-Fi (mobile data only): say so plainly instead of an empty "open this address"
+                        VStack(alignment:.leading,spacing:10) {
+                            Label("This iPhone isn't on Wi-Fi",systemImage:"wifi.slash").font(.brew(18,"ExtraBold")).foregroundStyle(Color.rose)
+                            Text("Copying from your computer only works over Wi-Fi, not over mobile data. Connect this iPhone to the same Wi-Fi as your computer, then tap Try again.").font(.brew(14)).foregroundStyle(Color.cream)
+                            Button { wifi.start() } label: {
+                                Text("Try again").font(.brew(15,"ExtraBold")).foregroundStyle(Color.ink).frame(maxWidth:.infinity).padding(.vertical,11).background(Color.rose,in:Capsule()).contentShape(Capsule())
+                            }.buttonStyle(.plain)
+                        }.padding().frame(maxWidth:.infinity,alignment:.leading).background(Color.mocha,in:RoundedRectangle(cornerRadius:14))
+                    } else {
+                        Text("On your computer, open this address in a web browser (Chrome, Edge, Firefox, Safari):").font(.brew(15)).foregroundStyle(Color.latte)
+                    }
                     if let address = wifi.address {
                         Text(address).font(.system(size:22,weight:.bold,design:.monospaced)).foregroundStyle(Color.rose).textSelection(.enabled)
                             .padding().frame(maxWidth:.infinity).background(Color.mocha,in:RoundedRectangle(cornerRadius:14))
@@ -391,7 +402,7 @@ struct WiFiReceiveSheet: View {
                             if !wifi.current.isEmpty { Text("Last: " + wifi.current).font(.brew(13)).foregroundStyle(Color.latte).lineLimit(1) }
                         }
                     }
-                    if let problem = wifi.problem { Text(problem).font(.brew(14,"Bold")).foregroundStyle(Color.rose) }
+                    if let problem = wifi.problem, wifi.address != nil { Text(problem).font(.brew(14,"Bold")).foregroundStyle(Color.rose) }
                     Text("Both devices must be on the same Wi-Fi. Guest networks often keep devices apart: use your main network. Nothing goes over the internet and no account is needed for the copy.")
                         .font(.brew(13)).foregroundStyle(Color.latte)
                 }.padding()

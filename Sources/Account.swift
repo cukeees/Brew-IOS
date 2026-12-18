@@ -165,13 +165,13 @@ struct MyMusicPanel:View {
                 if !mine.importing.isEmpty { Text(mine.importing).font(.brew(13,"Bold")).foregroundStyle(Color.rose) }
                 Button { picking = true } label: {
                     Label("Add from Files",systemImage:"folder.badge.plus").font(.brew(16,"ExtraBold")).frame(maxWidth:.infinity).padding(.vertical,12)
-                        .background(Color.rose,in:Capsule()).foregroundStyle(Color.roast)
-                }.disabled(mine.working)
+                        .background(Color.rose,in:Capsule()).foregroundStyle(Color.roast).contentShape(Capsule())
+                }.buttonStyle(.plain).disabled(!mine.importing.isEmpty) // (build 35) the whole pill takes the tap; not greyed out during a sync
                 // (6.3) like foobar2000: the computer sends straight to this iPhone over Wi-Fi
                 Button { wifi = true } label: {
                     Label("Copy from computer over Wi-Fi",systemImage:"wifi").font(.brew(16,"ExtraBold")).frame(maxWidth:.infinity).padding(.vertical,12)
-                        .overlay(Capsule().stroke(Color.rose,lineWidth:2)).foregroundStyle(Color.rose)
-                }
+                        .overlay(Capsule().stroke(Color.rose,lineWidth:2)).foregroundStyle(Color.rose).contentShape(Capsule())
+                }.buttonStyle(.plain)
                 Text("With a cable: Apple Devices (Windows) or Finder (Mac) → your iPhone → Files → Brew. Or drop music into Files → On My iPhone → Brew. Brew adds it the next time it opens.")
                     .font(.brew(13)).foregroundStyle(Color.latte)
                 HStack {

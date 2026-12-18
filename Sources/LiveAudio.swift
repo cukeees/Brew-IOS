@@ -61,6 +61,7 @@ final class BrewAudioDevice:NSObject,RTCAudioDevice {
     private let recQueue = DispatchQueue(label:"brew.live.send",qos:.userInteractive)
     private var recChunk = UnsafeMutablePointer<Int16>.allocate(capacity:480 * 2)
     private var recSent:Int64 = 0
+    private var starving = true
     private var recStart:UInt64 = 0
     private var interruption:NSObjectProtocol?
 
@@ -138,7 +139,7 @@ final class BrewAudioDevice:NSObject,RTCAudioDevice {
     func initializeRecording() -> Bool { isRecordingInitialized = true; return true }
     func startRecording() -> Bool {
         if isRecording { return true }
-        outgoing.clear()
+        outgoing.clear(); starving = true
         recSent = 0; recStart = DispatchTime.now().uptimeNanoseconds
         let t = DispatchSource.makeTimerSource(flags:.strict,queue:recQueue)
         t.schedule(deadline:.now(),repeating:.milliseconds(10),leeway:.milliseconds(1))
@@ -157,7 +158,12 @@ final class BrewAudioDevice:NSObject,RTCAudioDevice {
             // (build 32) iOS hands a song's sound to the tap in bursts, ahead of time. Dropping everything above 150 ms
             // (as before) threw whole chunks away: the sound jumped (sped up, choppy). Now up to 4 s may wait.
             if outgoing.frames > 192000 { outgoing.trim(to:48000) }
-            outgoing.read(into:recChunk,frames:480)
+            // (build 35) a quarter second is kept in hand. The song's sound arrives in uneven chunks; sending the moment
+            // a few samples were there ran dry between chunks (little gaps, the "glitching"). After running dry, or a
+            // pause, sending starts again once a quarter second has gathered.
+            if starving { if outgoing.frames >= 12000 { starving = false } }
+            if starving { memset(recChunk,0,480 * 4) }
+            else if outgoing.read(into:recChunk,frames:480) < 480 { starving = true }
             var flags = AudioUnitRenderActionFlags()
             var stamp = AudioTimeStamp()
             stamp.mSampleTime = Double(recSent * 480)

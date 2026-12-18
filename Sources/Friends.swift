@@ -551,11 +551,16 @@ struct ProfileScreen:View {
                 var s:[String:Any]? = nil
                 if let cur = p.current {
                     s = ["title":cur.title,"artist":cur.artist,"dur":p.duration,"pos":p.seconds,"playing":p.playing]
-                    if p.queue.indices.contains(p.index + 1) { let nx = p.queue[p.index + 1]; s?["next"] = ["title":nx.title,"artist":nx.artist] } // (build 32) friends fetch it early
+                    // (build 35) a song from the library on cukees.com: its id, so friends play it from storage (no upload)
+                    if !cur.akey.isEmpty && !MyMusic.isLocal(cur.id) { s?["tid"] = cur.id }
+                    if p.queue.indices.contains(p.index + 1) { let nx = p.queue[p.index + 1]
+                        var next:[String:Any] = ["title":nx.title,"artist":nx.artist]
+                        if !nx.akey.isEmpty && !MyMusic.isLocal(nx.id) { next["tid"] = nx.id }
+                        s?["next"] = next } // (build 32) friends fetch it early
                 }
                 let old = sent
                 let expect = (old?["pos"] as? Double ?? 0) + ((old?["playing"] as? Bool ?? false) ? Date().timeIntervalSince(sentAt) : 0)
-                let changed = (old == nil) != (s == nil) || (s?["title"] as? String) != (old?["title"] as? String) || (s?["playing"] as? Bool) != (old?["playing"] as? Bool) || abs((s?["pos"] as? Double ?? 0) - expect) > 2.5
+                let changed = (old == nil) != (s == nil) || (s?["title"] as? String) != (old?["title"] as? String) || (s?["playing"] as? Bool) != (old?["playing"] as? Bool) || abs((s?["pos"] as? Double ?? 0) - expect) > 1.2
                 if changed || Date().timeIntervalSince(sentAt) > 8 { let value:Any = s != nil ? s! : NSNull(); n = max(Int(Date().timeIntervalSince1970 * 1000),n + 1)
                     let t = take; take = false
                     data = try await API.call("/api/together/\(rid)",["song":value,"n":n,"dev":Together.device,"take":t]); sent = s; sentAt = Date() } // n only goes up: a late message can't bring an old song back
@@ -575,7 +580,11 @@ struct ProfileScreen:View {
             if let s = j["song"] as? [String:Any], let t = s["title"] as? String, let a = s["artist"] as? String {
                 song = "\(t) — \(a)"
                 if !host { follow(p,s,t,a,now:j["now"] as? Double ?? Date().timeIntervalSince1970 * 1000,rid:rid,xfp:j["xfp"] as? String) }
-                else if (j["needLive"] as? Bool ?? false) && !otherDevice { shareCopies(p,s,rid:rid) }
+                else if !otherDevice {
+                    // (build 35) with friends in the session the copies go up at once, not only after someone asked
+                    if (j["needLive"] as? Bool ?? false) || members.count > 1 { shareCopies(p,s,rid:rid) }
+                    if members.count > 1, let fp = s["fp"] as? String { sendExtras(p,fp:fp,rid:rid) }
+                }
             } else { song = ""; missing = false; copy = false }
             // (build 33) the copy streams but doesn't play (slow Wi-Fi): fetch the whole file, live sound meanwhile
             let curFp = (j["song"] as? [String:Any])?["fp"] as? String ?? ""
@@ -739,7 +748,58 @@ struct ProfileScreen:View {
             }
         }
     }
+    /// (build 35) The host's phone tells the session the moment something happens (pause, play, a jump, another song),
+    /// not at the next check, and drops the live sound that was still waiting to be sent.
+    func hostNow(flush:Bool) {
+        guard id != nil, host, !otherDevice else { return }
+        if flush { BrewAudioDevice.shared.outgoing.clear() }
+        poke()
+    }
+    /// (build 35) The cover and the lyrics of what this iPhone plays, for the friends in the session (once per song).
+    private var xSent = ""
+    private func sendExtras(_ p:Player,fp:String,rid:String) {
+        guard xSent != fp, let song = p.current, songFpKey(song) == songFpKey(p.current) else { return }
+        xSent = fp
+        let id = song.id, coverAt = Cover.url(song,large:true) ?? Cover.url(song,large:false), has = song.hasLyrics == true
+        Task {
+            var body:[String:Any] = ["fp":fp,"dev":Together.device]
+            if let u = coverAt, let raw = u.isFileURL ? (try? Data(contentsOf:u)) : (try? await URLSession.shared.data(from:u))?.0, let pic = Together.coverData(raw) { body["cover"] = pic }
+            if has {
+                var data:Data? = MyMusic.isLocal(id) ? MyMusic.lyrics(id) : try? await API.call(API.lyricsPath(id))
+                if data == nil { data = Downloads.localLyrics(id) }
+                if let data, let model = (try? JSONDecoder().decode(Lyrics.self,from:data))?.model {
+                    let lines:[[String:Any]] = model.lines.prefix(600).compactMap { l in
+                        let text = l.text.trimmingCharacters(in:.whitespacesAndNewlines)
+                        guard !text.isEmpty else { return nil }
+                        var line:[String:Any] = ["x":text]
+                        if let st = l.start { line["t"] = st }
+                        if let ws = l.words, !ws.isEmpty {
+                            let w:[[Any]] = ws.prefix(80).compactMap { w in guard let s = w.start else { return nil }; return [s,w.end ?? s + 0.3,w.text] }
+                            if !w.isEmpty { line["w"] = w }
+                        }
+                        return line
+                    }
+                    if !lines.isEmpty { body["lyrics"] = ["synced":model.synced == true,"lines":lines] }
+                }
+            }
+            guard self.id == rid, xSent == fp, body["cover"] != nil || body["lyrics"] != nil else { return }
+            if (try? await API.call("/api/together/\(rid)/extra",body,method:"PUT")) == nil, xSent == fp { xSent = "" }
+        }
+    }
+    private func songFpKey(_ s:Song?) -> String { s.map { nk($0.title) + "|" + nk($0.artist) } ?? "" }
+    /// A cover as a small picture the server takes: square, at most 720 px, a JPEG under about 290 KB.
+    nonisolated static func coverData(_ raw:Data) -> String? {
+        guard let img = UIImage(data:raw), img.size.width > 0, img.size.height > 0 else { return nil }
+        let side = min(720,min(img.size.width,img.size.height)), s = min(img.size.width,img.size.height), k = side / s
+        let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = true
+        let sq = UIGraphicsImageRenderer(size:CGSize(width:side,height:side),format:f).image { _ in
+            img.draw(in:CGRect(x:(side - img.size.width * k) / 2,y:(side - img.size.height * k) / 2,width:img.size.width * k,height:img.size.height * k))
+        }
+        for q in [0.86,0.75,0.6,0.45] as [CGFloat] { if let d = sq.jpegData(compressionQuality:q), d.count < 290_000 { return "data:image/jpeg;base64," + d.base64EncodedString() } }
+        return nil
+    }
     private func endCopies() {
+        xSent = ""
         copy = false; files = [:]; extraFor = ""; sharing.removeAll(); shareFailed.removeAll(); shareTries.removeAll()
         bridge.removeAll(); bridging = false; slowSince = nil; reload = ""; localCopy.removeAll(); fetchFailed.removeAll(); members = []; hostId = 0
         if let p = player, p.current?.id.hasPrefix("tog:") == true { p.pauseForHandoff() }
