@@ -33,7 +33,7 @@ struct ProfileData:Decodable {
     let user:User; let hidden:Bool?; let stats:Stats?; let live:Live?; let match:Int?; let both:Both?; let bothArtists:[String]?
 }
 
-private struct Face:View {
+struct Face:View {
     let name:String; let animal:String?; var size:CGFloat = 40
     var id:Int? = nil; var av:Int? = nil; var ring:Bool = false
     var body:some View {
@@ -56,10 +56,9 @@ private struct Face:View {
 
 /// The entry on the Charts tab.
 struct FriendsLink:View {
-    @State private var open = false
     @EnvironmentObject var p:Player
     var body:some View {
-        Button { open = true } label: {
+        Button { p.friendsOpen = true } label: {
             HStack(spacing:12) {
                 Image(systemName:"person.2.fill").font(.system(size:18,weight:.bold)).foregroundStyle(Color.rose)
                 VStack(alignment:.leading,spacing:2) {
@@ -70,7 +69,7 @@ struct FriendsLink:View {
                 Image(systemName:"chevron.right").foregroundStyle(Color.faded)
             }.padding(14).background(Color.mocha,in:RoundedRectangle(cornerRadius:16))
         }.buttonStyle(.plain).padding(.vertical,10)
-        .sheet(isPresented:$open) { FriendsScreen().environmentObject(p) }
+        // (build 33) the sheet itself lives at the top of the app (Shelf), so it opens from every page
     }
 }
 
@@ -215,7 +214,7 @@ struct FriendsScreen:View {
                     Text(f.live.map { "\($0.title) — \($0.artist)" } ?? "Join the session").font(.brew(13)).foregroundStyle(Color.latte).lineLimit(1)
                 }
                 Spacer()
-                Button("Join") { if let r = f.room { together.player = p; together.join(r); Haptics.tap() } }
+                Button("Join") { if let r = f.room { together.player = p; together.join(r); Haptics.tap(); dismiss() } }
                     .font(.brew(14,"ExtraBold")).foregroundStyle(Color.ink).padding(.horizontal,16).padding(.vertical,9).background(Color.rose,in:Capsule()).buttonStyle(.plain)
             }
             .padding(14).background(LinearGradient(colors:[Color.rose.opacity(0.28),Color.mocha],startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:20,style:.continuous))
@@ -295,58 +294,25 @@ struct FriendsScreen:View {
         }
     }
 
-    // (build 32) listening together, in Brew's look, with what is shared said plainly
+    // (build 32) listening together, in Brew's look, with what is shared said plainly; (build 33) the running session is SessionPanel
     @ViewBuilder private func togetherCard(_ d:SocialData) -> some View {
         VStack(alignment:.leading,spacing:12) {
-            HStack(spacing:12) {
-                Image(systemName:"person.2.wave.2.fill").font(.system(size:20,weight:.bold)).foregroundStyle(Color.ink)
-                    .frame(width:44,height:44).background(Color.rose,in:RoundedRectangle(cornerRadius:14,style:.continuous))
-                VStack(alignment:.leading,spacing:2) {
-                    Text(together.id == nil ? "Listen together" : together.host ? "You're hosting" : "You're listening together").font(.brew(18,"ExtraBold"))
-                    Text(together.id == nil ? "Friends hear what you play, at the same moment." : together.host ? "Friends see a Join button on their Brew." : "The host picks, pauses and skips.").font(.brew(13)).foregroundStyle(Color.latte)
-                }
-                Spacer()
-                if together.id != nil {
-                    Button(together.host ? "End" : "Leave") { together.leave(); Task { await load() } }
-                        .font(.brew(13,"ExtraBold")).foregroundStyle(Color.cream).padding(.horizontal,14).padding(.vertical,8).background(Color.cream.opacity(0.12),in:Capsule()).buttonStyle(.plain)
-                }
-            }
             if together.id == nil {
+                HStack(spacing:12) {
+                    Image(systemName:"person.2.wave.2.fill").font(.system(size:20,weight:.bold)).foregroundStyle(Color.ink)
+                        .frame(width:44,height:44).background(Color.rose,in:RoundedRectangle(cornerRadius:14,style:.continuous))
+                    VStack(alignment:.leading,spacing:2) {
+                        Text("Listen together").font(.brew(18,"ExtraBold"))
+                        Text("Friends hear what you play, at the same moment.").font(.brew(13)).foregroundStyle(Color.latte)
+                    }
+                }
                 if !together.endedNote.isEmpty { Text(together.endedNote).font(.brew(13)).foregroundStyle(Color.pale) }
                 Button { Task { await together.start(p) } } label: {
                     Text("Start a session").font(.brew(15,"ExtraBold")).foregroundStyle(Color.ink).frame(maxWidth:.infinity).padding(.vertical,12).background(Color.rose,in:Capsule())
                 }.buttonStyle(.plain)
                 notice("Your music is shared with the friends who join: they hear your songs, and a friend who doesn't have a song gets a temporary copy of it for the session, deleted when it ends.")
             } else {
-                if !together.song.isEmpty {
-                    HStack(spacing:10) {
-                        Image(systemName:p.playing ? "waveform" : "pause.fill").foregroundStyle(Color.rose).symbolEffect(.variableColor.iterative,isActive:p.playing)
-                        Text(together.song).font(.brew(15,"Bold")).lineLimit(2)
-                    }
-                }
-                if together.host {
-                    notice("🔒 Your music is being shared. The people in this session hear what you play; anyone without a song gets a temporary copy of it, deleted when the session ends.")
-                    if together.otherDevice {
-                        HStack {
-                            Text("You're hosting from another device. What plays here isn't shared.").font(.brew(12.5)).foregroundStyle(Color.latte)
-                            Spacer()
-                            Button("Host from here") { together.hostHere() }.font(.brew(13,"Bold")).buttonStyle(.plain).foregroundStyle(Color.rose)
-                        }
-                    }
-                    if together.alone { Text("Nobody else is here yet. A session ends after 15 minutes alone.").font(.brew(12.5)).foregroundStyle(Color.latte) }
-                    Toggle(isOn:$liveHost.on) {
-                        VStack(alignment:.leading,spacing:2) {
-                            Text("Live sound as backup").font(.brew(14,"Bold"))
-                            Text("Only for songs that can't be shared as a copy.").font(.brew(12)).foregroundStyle(Color.latte)
-                        }
-                    }
-                } else {
-                    notice(together.copy ? "🎧 You don't have this song: you hear the host's copy, shared for this session only."
-                           : together.missing && !together.song.isEmpty ? (live.state == "on" ? "🔊 You hear the host's sound live until their copy is here." : "Getting the host's copy of this song…")
-                           : "You hear your own copy, in sync with the host.")
-                }
-                if together.endsInMin > 0 { Text("This session ends in \(together.endsInMin) min (sessions last 4 hours at most).").font(.brew(12.5)).foregroundStyle(Color.latte) }
-                SessionChat(together:together)
+                SessionPanel(left:{ Task { await load() } }).environmentObject(p)
             }
         }
         .padding(16)
@@ -559,6 +525,16 @@ struct ProfileScreen:View {
     }
     /// (build 32) the host's shared copy of the song that plays, when this phone doesn't have it
     @Published var copy = false
+    /// (build 33) who is in the session, and who hosts
+    struct Member:Identifiable,Equatable { let id:Int; let username:String; let animal:String?; let av:Int }
+    @Published var members:[Member] = []
+    @Published var hostId = 0
+    var hostName:String { members.first { $0.id == hostId }?.username ?? "" }
+    /// (build 33) the copy is slow to load (bad Wi-Fi): live sound plays while the whole file is fetched, then the file takes over
+    @Published var bridging = false
+    private var bridge = Set<String>(), slowSince:Date?, reload = ""
+    private var localCopy = [String:(url:URL,type:String)](), fetchFailed = [String:Date]()
+    private var shareTries = [String:Int]()
     private var files = [String:String]()
     private var fetching = Set<String>()
     private var sharing = Set<String>(), shareFailed = [String:Date]()
@@ -582,10 +558,16 @@ struct ProfileScreen:View {
                     let t = take; take = false
                     data = try await API.call("/api/together/\(rid)",["song":value,"n":n,"dev":Together.device,"take":t]); sent = s; sentAt = Date() } // n only goes up: a late message can't bring an old song back
                 else { data = try await API.call("/api/together/\(rid)") }
-            } else { data = try await API.call("/api/together/\(rid)" + (missing && !song.isEmpty ? "?need=1" : "")) } // "I don't have this song": the host shares a copy
+            } else { data = try await API.call("/api/together/\(rid)" + (missing && !song.isEmpty ? (bridging ? "?need=2" : "?need=1") : "")) } // "I don't have this song": the host shares a copy; (build 33) 2 = "and live sound meanwhile"
             guard let j = try JSONSerialization.jsonObject(with:data) as? [String:Any] else { return }
             canLive = j["canLive"] as? Bool ?? false
             files = (j["files"] as? [String:String]) ?? [:]
+            hostId = (j["host"] as? NSNumber)?.intValue ?? 0
+            let ppl = (j["members"] as? [[String:Any]] ?? []).compactMap { m -> Member? in
+                guard let i = (m["id"] as? NSNumber)?.intValue, let u = m["username"] as? String else { return nil }
+                return Member(id:i,username:u,animal:m["animal"] as? String,av:(m["av"] as? NSNumber)?.intValue ?? 0)
+            }
+            if ppl != members { members = ppl }
             alone = host && (j["alone"] as? Bool ?? false)
             if let ends = (j["endsAt"] as? NSNumber)?.doubleValue, let now = (j["now"] as? NSNumber)?.doubleValue, ends - now < 10 * 60e3 { endsInMin = max(1,Int(((ends - now) / 60e3).rounded())) } else { endsInMin = 0 }
             if let s = j["song"] as? [String:Any], let t = s["title"] as? String, let a = s["artist"] as? String {
@@ -593,6 +575,18 @@ struct ProfileScreen:View {
                 if !host { follow(p,s,t,a,now:j["now"] as? Double ?? Date().timeIntervalSince1970 * 1000,rid:rid,xfp:j["xfp"] as? String) }
                 else if (j["needLive"] as? Bool ?? false) && !otherDevice { shareCopies(p,s,rid:rid) }
             } else { song = ""; missing = false; copy = false }
+            // (build 33) the copy streams but doesn't play (slow Wi-Fi): fetch the whole file, live sound meanwhile
+            let curFp = (j["song"] as? [String:Any])?["fp"] as? String ?? ""
+            let hostPlays = (j["song"] as? [String:Any])?["playing"] as? Bool ?? false
+            if !host, copy, hostPlays, !curFp.isEmpty, p.current?.id == "tog:" + curFp, TempSongs.audio["tog:" + curFp]?.isFileURL != true, p.waiting {
+                if slowSince == nil { slowSince = Date() }
+                if Date().timeIntervalSince(slowSince!) > 2.5, !bridge.contains(curFp) { bridge.insert(curFp); p.drive { p.pauseForHandoff() } }
+            } else { slowSince = nil }
+            if bridge.contains(curFp), let path = files[curFp], let u = URL(string:path,relativeTo:API.root)?.absoluteURL { fetchCopy(curFp,u,p:p) }
+            // a copy that streams well is also kept as a file, so going back to it starts at once
+            else if !host, copy, !curFp.isEmpty, p.current?.id == "tog:" + curFp, p.seconds > 8, !p.waiting, localCopy[curFp] == nil, let path = files[curFp], let u = URL(string:path,relativeTo:API.root)?.absoluteURL { fetchCopy(curFp,u,p:p) }
+            let nowBridging = !host && copy && bridge.contains(curFp)
+            if nowBridging != bridging { bridging = nowBridging }
             // (build 26) live sound: without the song on this phone, hear the host's sound instead of silence
             guard id == rid else { return }
             if let me = (j["me"] as? NSNumber)?.intValue { myId = me }
@@ -602,9 +596,9 @@ struct ProfileScreen:View {
             let needing = !host && canLive && missing && !song.isEmpty
             if needing { if needSince == nil { needSince = Date() } } else { needSince = nil }
             asking = needing && live == nil && Date().timeIntervalSince(needSince ?? Date()) < 20
-            LiveSound.shared.sync(room:rid,live:live,want:!host && missing && !song.isEmpty && !copy) // (build 32) live sound only until the copy plays
+            LiveSound.shared.sync(room:rid,live:live,want:!host && missing && !song.isEmpty && (!copy || bridging)) // (build 32) live sound only until the copy plays
             let cur = (j["song"] as? [String:Any])?["fp"] as? String ?? ""
-            if host { LiveHost.shared.sync(room:rid,canLive:(j["canLive"] as? Bool ?? false) && !otherDevice,need:(j["needLive"] as? Bool ?? false) && files[cur] == nil) } // (build 27) friends hear this iPhone; (build 31) only while one needs it
+            if host { LiveHost.shared.sync(room:rid,canLive:(j["canLive"] as? Bool ?? false) && !otherDevice,need:(j["needLive"] as? Bool ?? false) && (files[cur] == nil || (j["wantLive"] as? Bool ?? false))) } // (build 27) friends hear this iPhone; (build 31) only while one needs it
         } catch let e as NSError where e.code == 409 && host {
             if !otherDevice { otherDevice = true; LiveHost.shared.stop(tell:false) } // another of my devices hosts: just look
         } catch {
@@ -628,7 +622,7 @@ struct ProfileScreen:View {
         // (build 32) no copy here: the host's shared copy (with its cover and lyrics), else silence until it's there
         var pick = mine.first
         var waitExtras = false
-        if pick == nil, !fp.isEmpty, let path = files[fp] {
+        if pick == nil, !fp.isEmpty, let path = files[fp] ?? (localCopy[fp] != nil ? "" : nil) { // (build 33) or the file kept from earlier in this session
             // the cover and lyrics come first (at most 2 seconds), so the song starts with them
             if firstSeen[fp] == nil { firstSeen[fp] = Date() }
             if xfp == fp { extras(fp,rid:rid,p:p) }
@@ -638,7 +632,8 @@ struct ProfileScreen:View {
         copy = mine.isEmpty && pick != nil
         if key != lastKey { lastKey = key; missing = mine.isEmpty; if mine.isEmpty && p.playing && p.current?.id != pick?.id { p.drive { p.pauseForHandoff() } } }
         guard let song = pick, !(waitExtras && p.current?.id != song.id) else { return }
-        if p.current?.id != song.id { p.drive { p.begin([song],at:0,from:"Listening together",position:want) }; return }
+        if bridge.contains(fp) && song.id.hasPrefix("tog:") { return } // (build 33) live sound plays until the whole file is here
+        if p.current?.id != song.id || reload == fp { reload = ""; p.drive { p.begin([song],at:0,from:"Listening together",position:want) }; return }
         if abs(p.seconds - want) > 1.2 { p.drive { p.seek(want) } }
         if playing != p.playing { p.drive { p.toggle() } }
     }
@@ -650,27 +645,38 @@ struct ProfileScreen:View {
     /// A song that plays for a moment: the host's copy. Its sound is the file fetched early, or the signed link.
     private func tempSong(_ fp:String,_ s:[String:Any],path:String) -> Song {
         let sid = "tog:" + fp, hex = String(fp.dropFirst(2))
-        if TempSongs.audio[sid] == nil, let u = URL(string:path,relativeTo:API.root)?.absoluteURL { TempSongs.audio[sid] = u }
+        if let local = localCopy[fp], player?.current?.id != sid || TempSongs.audio[sid] == nil { TempSongs.audio[sid] = local.url; TempSongs.mime[sid] = local.type }
+        if TempSongs.audio[sid] == nil, !path.isEmpty, let u = URL(string:path,relativeTo:API.root)?.absoluteURL { TempSongs.audio[sid] = u }
         let meta = Song.Meta(title:s["title"] as? String,artist:s["artist"] as? String,album:(s["album"] as? String).flatMap { $0.isEmpty ? nil : $0 },lyricsOffset:nil)
         return Song(id:sid,akey:"",cover:TempSongs.art["tog_" + hex] != nil ? "tog_" + hex : nil,m:meta,addedAt:nil,updated:nil,video:nil,hasLyrics:TempSongs.lyrics[sid] != nil)
     }
     /// The next song's copy, fetched whole while this one plays, so it starts at once.
     private func prefetch(_ next:[String:Any]?,p:Player) {
-        guard let next, let fp = next["fp"] as? String, let path = files[fp], !fetching.contains(fp), TempSongs.audio["tog:" + fp]?.isFileURL != true,
+        guard let next, let fp = next["fp"] as? String, let path = files[fp], localCopy[fp] == nil,
               let url = URL(string:path,relativeTo:API.root)?.absoluteURL else { return }
         let key = nk(next["title"] as? String ?? "") + "|" + nk(next["artist"] as? String ?? "")
         if p.songs.contains(where:{ nk($0.title) + "|" + nk($0.artist) == key }) { return } // I have that one myself
+        fetchCopy(fp,url,p:p)
+    }
+    /// (build 33) One shared copy as a whole file on this phone, kept until the session ends. A failed download is tried again.
+    private func fetchCopy(_ fp:String,_ url:URL,p:Player) {
+        guard localCopy[fp] == nil, !fetching.contains(fp), Date() > (fetchFailed[fp] ?? .distantPast) else { return }
         fetching.insert(fp)
+        let rid = id
         Task {
             defer { fetching.remove(fp) }
-            guard let (tmp,res) = try? await URLSession.shared.download(from:url), (res as? HTTPURLResponse)?.statusCode == 200 else { return }
+            var req = URLRequest(url:url); req.timeoutInterval = 25
+            guard let (tmp,res) = try? await URLSession.shared.download(for:req), (res as? HTTPURLResponse)?.statusCode == 200, id == rid else { fetchFailed[fp] = Date().addingTimeInterval(3); return }
             let type = (res as? HTTPURLResponse)?.value(forHTTPHeaderField:"Content-Type")?.split(separator:";").first.map(String.init) ?? "audio/mpeg"
             let ext = ["audio/mpeg":"mp3","audio/mp4":"m4a","audio/x-m4a":"m4a","audio/aac":"aac","audio/flac":"flac","audio/x-flac":"flac","audio/wav":"wav","audio/x-wav":"wav","audio/wave":"wav","audio/ogg":"ogg"][type] ?? "audio"
             let dest = Together.tempDir.appendingPathComponent(String(fp.dropFirst(2)) + "." + ext)
             try? FileManager.default.removeItem(at:dest)
             guard (try? FileManager.default.moveItem(at:tmp,to:dest)) != nil else { return }
+            localCopy[fp] = (dest,type)
             let sid = "tog:" + fp
-            if p.current?.id != sid { TempSongs.audio[sid] = dest; TempSongs.mime[sid] = type } // not while it streams already
+            if bridge.contains(fp) { // the file takes over from live sound
+                bridge.remove(fp); TempSongs.audio[sid] = dest; TempSongs.mime[sid] = type; reload = fp; poke()
+            } else if p.current?.id != sid { TempSongs.audio[sid] = dest; TempSongs.mime[sid] = type } // not while it streams already
         }
     }
     /// The host's cover and lyrics for the shared copy (the same ones the computer's session box shows).
@@ -713,6 +719,7 @@ struct ProfileScreen:View {
         let jobs:[(String?,Song?)] = [(s["fp"] as? String,p.current),(((s["next"] as? [String:Any])?["fp"]) as? String,p.queue.indices.contains(p.index + 1) ? p.queue[p.index + 1] : nil)]
         for (fp,song) in jobs {
             guard let fp, let song, files[fp] == nil, !sharing.contains(fp), Date() > (shareFailed[fp] ?? .distantPast) else { continue }
+            let tries = shareTries[fp] ?? 0
             let local = MyMusic.shared.file(song.id) ?? Downloads.shared.file(song.id)?.url
             guard let local, let size = (try? FileManager.default.attributesOfItem(atPath:local.path))?[.size] as? Int, size > 0, size < 95 * 1024 * 1024 else { shareFailed[fp] = Date().addingTimeInterval(300); continue } // not on this phone: live sound plays instead
             sharing.insert(fp)
@@ -722,13 +729,17 @@ struct ProfileScreen:View {
             req.httpMethod = "PUT"; req.setValue("1",forHTTPHeaderField:"X-Brew"); req.setValue(type,forHTTPHeaderField:"Content-Type")
             Task {
                 defer { sharing.remove(fp) }
-                let ok = ((try? await URLSession.shared.upload(for:req,fromFile:local))?.1 as? HTTPURLResponse)?.statusCode == 200
-                if !ok { shareFailed[fp] = Date().addingTimeInterval(300) }
+                let code = ((try? await URLSession.shared.upload(for:req,fromFile:local))?.1 as? HTTPURLResponse)?.statusCode ?? 0
+                // (build 33) a dropped connection is tried again soon; only a real "no" waits five minutes
+                if code == 200 { shareTries[fp] = nil }
+                else if [400,403,413,415].contains(code) || tries >= 5 { shareFailed[fp] = Date().addingTimeInterval(300) }
+                else { shareTries[fp] = tries + 1; shareFailed[fp] = Date().addingTimeInterval([2,5,12,25,40][min(tries,4)]) }
             }
         }
     }
     private func endCopies() {
-        copy = false; files = [:]; extraFor = ""; sharing.removeAll(); shareFailed.removeAll()
+        copy = false; files = [:]; extraFor = ""; sharing.removeAll(); shareFailed.removeAll(); shareTries.removeAll()
+        bridge.removeAll(); bridging = false; slowSince = nil; reload = ""; localCopy.removeAll(); fetchFailed.removeAll(); members = []; hostId = 0
         if let p = player, p.current?.id.hasPrefix("tog:") == true { p.pauseForHandoff() }
         extrasDone.removeAll(); firstSeen.removeAll()
         TempSongs.clear()

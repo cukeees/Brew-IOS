@@ -448,6 +448,7 @@ import MediaPlayer
         catch { if (error as NSError).code == 401 { reset(); return }; message = error.localizedDescription }
     }
     func like(_ song:Song) async {
+        if song.id.hasPrefix("tog:") { return } // (build 33) the host's copy isn't in your library
         let id = song.id, on = !likes.contains(song.id), owner = session
         guard pending.insert(id).inserted else { return }
         defer { pending.remove(id) }
@@ -470,6 +471,11 @@ import MediaPlayer
         return true
     }
     func drive(_ work:() -> Void) { driven = true; work(); driven = false }
+    /// (build 33) asked to play, but no sound comes yet (still loading)
+    var waiting:Bool { audio.timeControlStatus != .playing }
+    /// (build 33) the Friends screen, opened from anywhere (one sheet at the top of the app, so it always opens)
+    @Published var friendsOpen = false
+    @Published var sessionOpen = false
     func begin(_ tracks:[Song], at i:Int, from label:String, shuffle:Bool = false, position:Double = 0) {
         guard tracks.indices.contains(i) else { return }
         if hostControls() { return }

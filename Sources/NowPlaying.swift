@@ -19,6 +19,8 @@ struct NowPlaying: View {
     @State private var mode = 0
     @AppStorage("brewVideo") private var video = true
     @State private var saveQueue = false
+    @ObservedObject private var together = Together.shared // (build 33)
+    @State private var session = false
     @State private var queueTitle = ""
     @AppStorage("brewVinyl") private var vinyl = false
     @State private var nightstand = false
@@ -37,6 +39,15 @@ struct NowPlaying: View {
                         }.frame(maxWidth:.infinity)
                         SongMenu(song:t)
                     }.padding(.horizontal,-10).contentShape(Rectangle()).simultaneousGesture(pullDown)
+                    if together.id != nil { // (build 33) the session, one tap away in the full player too
+                        Button { session = true } label: {
+                            HStack(spacing:8) {
+                                Image(systemName:"person.2.wave.2.fill").font(.system(size:12,weight:.bold))
+                                Text(together.host ? "You're hosting" : together.hostName.isEmpty ? "Listening together" : "Listening with @\(together.hostName)").font(.brew(13,"ExtraBold")).lineLimit(1)
+                                Image(systemName:"chevron.up").font(.system(size:10,weight:.bold))
+                            }.foregroundStyle(Color.ink).padding(.horizontal,14).frame(height:30).background(Color.rose,in:Capsule())
+                        }.sheet(isPresented:$session) { SessionSheet().environmentObject(p) }
+                    }
                     if mode == 1 { HStack { TrackLabel(song:t); Heart(song:t) } }
                     mainPanel(t)
                     if mode == 0 {

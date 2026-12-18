@@ -7,6 +7,7 @@ enum BrewTab: String, CaseIterable {
 struct Shelf: View {
     @EnvironmentObject var p:Player
     @ObservedObject private var pics = PhonePictures.shared // (build 32)
+    @ObservedObject private var together = Together.shared // (build 33) the session bar
     @State private var renaming:Mix?
     @State private var deleting:Mix?
     @SceneStorage("brewTab") private var tab = BrewTab.home // (6.4) kept when a new look redraws the app
@@ -74,9 +75,10 @@ struct Shelf: View {
                     await Task { await p.refresh() }.value
                     await MainActor.run { Haptics.success() }
                 }
+            if together.id != nil { SessionBar { p.sessionOpen = true }.transition(.move(edge:.bottom).combined(with:.opacity)) } // (build 33)
             if let t = p.current { mini(t).transition(.move(edge:.bottom).combined(with:.opacity)) }
             bar
-        }.animation(.snappy(duration:0.25),value:p.current != nil).buttonStyle(BrewPress()).background { ambient }
+        }.animation(.snappy(duration:0.25),value:p.current != nil).animation(.snappy(duration:0.25),value:together.id != nil).buttonStyle(BrewPress()).background { ambient }
         .overlay(alignment:.top) { Garland().offset(y:-8) }
         .overlay(alignment:.bottom) {
             if let notice = p.notice {
@@ -104,6 +106,8 @@ struct Shelf: View {
                 NowPlaying().environmentObject(p)
             }
             .sheet(isPresented: $news) { WhatsNew().environmentObject(p) }
+            .sheet(isPresented: $p.friendsOpen) { FriendsScreen().environmentObject(p) } // (build 33) one place, opens from every page
+            .sheet(isPresented: $p.sessionOpen) { SessionSheet().environmentObject(p) }
     }
 
     private var animatedShelf: some View {
@@ -259,8 +263,10 @@ struct Shelf: View {
         HStack(spacing:0) {
             Button { expanded = true } label: { TrackLabel(song:t).id(t.id).transition(.opacity.combined(with:.offset(y:6))) }.animation(reduce ? nil : .snappy(duration:0.32),value:t.id)
             Heart(song:t)
+            if !together.following { // (build 33) the host controls the music: no dead button
             Button { p.toggle() } label: { Glyph(p.playing ? "pause" : "play").frame(width:44,height:44) }
                 .accessibilityLabel(p.playing ? "Pause" : "Play")
+            }
         }.padding(8).background { MiniBackground(song:t) }
             .overlay(alignment:.bottom) { ProgressLine(progress:p.progress,duration:p.duration).padding(.horizontal,10).padding(.bottom,2) }
             .padding(.horizontal,8).padding(.bottom,4)

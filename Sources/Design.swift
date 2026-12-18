@@ -236,12 +236,18 @@ struct Heart: View {
     let song:Song
     var body: some View {
         let liked = p.likes.contains(song.id)
+        if song.id.hasPrefix("tog:") { // (build 33) the host's copy isn't in your library: nothing to like or download
+            Button { p.note("This is the host's copy. It plays for this session only.") } label: {
+                Image(systemName:"person.2.fill").font(.system(size:16,weight:.semibold)).foregroundStyle(Color.rose).frame(width:44,height:44).contentShape(Rectangle())
+            }.accessibilityLabel("The host's copy")
+        } else {
         Button { Task { await p.like(song) } } label: {
             Glyph(liked ? "heartFill" : "heart",24).foregroundStyle(liked ? Color.rose : .cream)
                 .frame(width:44,height:44).contentShape(Rectangle())
         }.overlay { if popped && !reduce { HeartPop() } }
         .onChange(of:liked) { popped = liked }
         .accessibilityLabel(liked ? "Unlike" : "Like").sensoryFeedback(.selection,trigger:liked)
+        }
     }
 }
 private struct BrewMixKey: EnvironmentKey { static let defaultValue:String? = nil }
@@ -257,6 +263,9 @@ struct SongMenu: View {
     @State private var newList = false
     var body: some View {
         Menu {
+            if song.id.hasPrefix("tog:") { // (build 33)
+                Button("The host's copy: this session only",systemImage:"person.2.fill") { p.note("This is the host's copy. It plays for this session only.") }
+            } else {
             Button("Play next", systemImage:"text.insert") { p.playNext(song) }
             Button("Add to queue",systemImage:"text.append") { p.append(song); p.note("Added to queue") }
             // (build 32) playlists on the iPhone
@@ -279,6 +288,7 @@ struct SongMenu: View {
             Button(p.likes.contains(song.id) ? "Unlike" : "Like",systemImage:"heart") { Task { await p.like(song) } }
             if p.groupsVersions && p.versions(of:song).count > 1 && !p.isMain(song) {
                 Button("Make this the main version",systemImage:"checkmark.circle") { p.makeMain(song) }
+            }
             }
         } label: { Glyph("more").frame(width:44,height:44).contentShape(Rectangle()) }.accessibilityLabel("More for "+song.title)
         .sheet(isPresented:$newList) { NewPlaylistSheet(including:[song.id]).environmentObject(p) }
