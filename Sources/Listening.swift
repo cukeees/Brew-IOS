@@ -308,3 +308,16 @@ enum BrewFind {
         return prev[b.count] <= limit
     }
 }
+
+/// (6.10) Listening together: the decisions that need no player, kept here so the tests can check them.
+enum SessionSync {
+    /// Jump to the host's place? A gap over 0.75 s: at once. Over 0.35 s: at once while paused, at most every
+    /// 5 seconds while playing, and not while the song is still loading (a jump would only start the loading again).
+    static func shouldSeek(off:Double,playing:Bool,sinceLast:Double,loading:Bool) -> Bool {
+        if off > 0.75 { return true }
+        if off > 0.35 && !loading { return !playing || sinceLast > 5 }
+        return false
+    }
+    /// How old the session's answer is when it arrives: half of the round trip, between 0.03 and 1 second.
+    static func lag(roundTrip:Double) -> Double { min(1,max(0.03,roundTrip / 2)) }
+}

@@ -1,5 +1,12 @@
 import Foundation
 
+/// (6.10) True for the first caller only, from any thread.
+final class FirstCallOnly: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taken = false
+    func take() -> Bool { lock.lock(); defer { lock.unlock() }; if taken { return false }; taken = true; return true }
+}
+
 extension Player {
     // One foreground subscription per account. Socket messages never contain library data.
     @MainActor func followChanges() async {
@@ -15,7 +22,11 @@ extension Player {
                 socket.resume()
                 try await withTaskCancellationHandler(operation:{
                     try await withCheckedThrowingContinuation { (ping: CheckedContinuation<Void, Error>) in
+                        // (6.10) iOS can call this a second time when the connection is closed later (signing out,
+                        // leaving the app): answering twice ends the app on the spot, so only the first call counts
+                        let once = FirstCallOnly()
                         socket.sendPing(pongReceiveHandler: { error in
+                            guard once.take() else { return }
                             if let error = error {
                                 ping.resume(throwing: error)
                             } else {
@@ -38,6 +49,8 @@ extension Player {
                         }
                     }
                     defer { status.cancel() }
+                    Together.liveUp = true // (build 37) sessions rely on this connection instead of asking every 2 seconds
+                    defer { Together.liveUp = false }
                     await relay.refresh(self)
                     delay = 2
                     while !Task.isCancelled && session == syncID && signedIn {

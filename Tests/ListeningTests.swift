@@ -2,6 +2,12 @@ import Foundation
 
 @main struct ListeningTests {
     static func main() throws {
+        // (6.10) listening together: when to jump, how old an answer is
+        precondition(SessionSync.shouldSeek(off:0.9,playing:true,sinceLast:0.5,loading:true))
+        precondition(!SessionSync.shouldSeek(off:0.5,playing:true,sinceLast:2,loading:false) && SessionSync.shouldSeek(off:0.5,playing:true,sinceLast:6,loading:false))
+        precondition(SessionSync.shouldSeek(off:0.5,playing:false,sinceLast:0,loading:false) && !SessionSync.shouldSeek(off:0.5,playing:true,sinceLast:6,loading:true))
+        precondition(!SessionSync.shouldSeek(off:0.2,playing:true,sinceLast:60,loading:false))
+        precondition(SessionSync.lag(roundTrip:0.3) == 0.15 && SessionSync.lag(roundTrip:0) == 0.03 && SessionSync.lag(roundTrip:9) == 1)
         let publicJSON = #"{"me":{"id":-1,"name":"Guest","kind":"biscuit","sample":true,"visit":true},"tracks":[{"id":"brewsample00","akey":"a/brewsample00/brew","m":{"title":"First Light","duration":24},"video":"brewsample00"}],"playlists":[],"state":[]}"#
         let publicCatalog = try JSONDecoder().decode(Library.self,from:Data(publicJSON.utf8))
         precondition(publicCatalog.me?.sample == true && publicCatalog.me?.visit == true)

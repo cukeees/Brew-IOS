@@ -503,6 +503,7 @@ struct ProfileScreen:View {
     }
     private func begin(_ rid:String,host:Bool) {
         timer?.invalidate(); id = rid; self.host = host; sent = nil; lastKey = ""; otherDevice = false; take = false; endedNote = ""; alone = false; endsInMin = 0; clearChat()
+        kick = true; gotAt = .distantPast; lastAsk = ""; lastSong = nil
         LiveHost.shared.player = player
         timer = Timer.scheduledTimer(withTimeInterval:host ? 1.5 : 2.5,repeats:true) { [weak self] _ in Task { @MainActor in await self?.tick() } }
         Task { await tick() }
@@ -516,7 +517,7 @@ struct ProfileScreen:View {
     /// (build 32) listening to someone else's session (the host picks the music)
     var following:Bool { id != nil && !host }
     /// (build 32) the session changed (word from cukees.com over the open connection): look now, not at the next check
-    func poke() { Task { await tick() } }
+    func poke() { kick = true; Task { await tick() } }
     private var ticking = false, tickAgain = false
     private func tick() async {
         if ticking { tickAgain = true; return }
@@ -542,11 +543,30 @@ struct ProfileScreen:View {
     private var sharing = Set<String>(), shareFailed = [String:Date]()
     private var extraFor = ""
     private var extrasDone = Set<String>(), firstSeen = [String:Date]()
+    /// (6.10) what cukees.com allows for one shared copy (it says so with every answer)
+    private var limBytes = 70 * 1024 * 1024, limSeconds = 600.0
+    /// (6.10) how old an answer is when it arrives: half of the measured round trip (it was a fixed quarter second)
+    private var lag = 0.1
+    private var nudgedAt = Date.distantPast
+    /// (6.10) My songs by title and artist, built once per library size (the whole library was filtered on every check).
+    private var mineIndex = [String:[Song]](), mineCount = -1
+    private func mySongs(_ p:Player,_ key:String,length:Double) -> [Song] {
+        if mineCount != p.songs.count { mineCount = p.songs.count; mineIndex = Dictionary(grouping:p.songs,by:{ nk($0.title) + "|" + nk($0.artist) }) }
+        return mineIndex[key] ?? [] // the same title and the same artist is the same song (build 37: no length check)
+    }
+    /// (build 37) Events first: cukees.com says "together" over the live connection when the session changes (poke).
+    /// While that connection is up, the check every 1.5 or 2.5 seconds doesn't ask the server; every 8 seconds it does.
+    static var liveUp = false
+    private var kick = true, gotAt = Date.distantPast, lastAsk = "", lastSong:[String:Any]?, lastNow = 0.0, lastXfp:String?
+    private func quiet(_ ask:String) -> Bool {
+        if Together.liveUp && !kick && Date().timeIntervalSince(gotAt) < 8 && ask == lastAsk { return true }
+        kick = false; lastAsk = ask; return false
+    }
     private func tick1() async {
         guard let rid = id, let p = player else { return }
         do {
             let data:Data
-            if host && otherDevice { data = try await API.call("/api/together/\(rid)") }
+            if host && otherDevice { if quiet("") { return }; data = try await API.call("/api/together/\(rid)") }
             else if host {
                 var s:[String:Any]? = nil
                 if let cur = p.current {
@@ -560,14 +580,25 @@ struct ProfileScreen:View {
                 }
                 let old = sent
                 let expect = (old?["pos"] as? Double ?? 0) + ((old?["playing"] as? Bool ?? false) ? Date().timeIntervalSince(sentAt) : 0)
-                let changed = (old == nil) != (s == nil) || (s?["title"] as? String) != (old?["title"] as? String) || (s?["playing"] as? Bool) != (old?["playing"] as? Bool) || abs((s?["pos"] as? Double ?? 0) - expect) > 1.2
+                let changed = (old == nil) != (s == nil) || (s?["title"] as? String) != (old?["title"] as? String) || (s?["artist"] as? String) != (old?["artist"] as? String) || (s?["playing"] as? Bool) != (old?["playing"] as? Bool) || abs((s?["pos"] as? Double ?? 0) - expect) > 1.2
                 if changed || Date().timeIntervalSince(sentAt) > 8 { let value:Any = s != nil ? s! : NSNull(); n = max(Int(Date().timeIntervalSince1970 * 1000),n + 1)
                     let t = take; take = false
+                    kick = false
                     data = try await API.call("/api/together/\(rid)",["song":value,"n":n,"dev":Together.device,"take":t]); sent = s; sentAt = Date() } // n only goes up: a late message can't bring an old song back
-                else { data = try await API.call("/api/together/\(rid)") }
-            } else { data = try await API.call("/api/together/\(rid)" + (missing && !song.isEmpty ? (bridging ? "?need=2" : "?need=1") : "")) } // "I don't have this song": the host shares a copy; (build 33) 2 = "and live sound meanwhile"
+                else { if quiet("") { return }; data = try await API.call("/api/together/\(rid)") }
+            } else { let asked = Date(), ask = missing && !song.isEmpty ? (bridging ? "?need=2" : "?need=1") : ""
+                if quiet(ask) { // nothing new: keep the place from what the session last said
+                    if let s = lastSong, let t = s["title"] as? String, let a = s["artist"] as? String { follow(p,s,t,a,now:lastNow + Date().timeIntervalSince(gotAt) * 1000,rid:rid,xfp:lastXfp) }
+                    return }
+                data = try await API.call("/api/together/\(rid)" + ask)
+                lag = SessionSync.lag(roundTrip:Date().timeIntervalSince(asked)) } // "I don't have this song": the host shares a copy; (build 33) 2 = "and live sound meanwhile"
             guard let j = try JSONSerialization.jsonObject(with:data) as? [String:Any] else { return }
+            gotAt = Date(); lastSong = j["song"] as? [String:Any]; lastNow = j["now"] as? Double ?? Date().timeIntervalSince1970 * 1000; lastXfp = j["xfp"] as? String
             canLive = j["canLive"] as? Bool ?? false
+            if let lim = j["lim"] as? [String:Any] {
+                if let mb = (lim["mb"] as? NSNumber)?.intValue, mb > 0 { limBytes = mb * 1024 * 1024 }
+                if let sec = (lim["sec"] as? NSNumber)?.doubleValue, sec > 0 { limSeconds = sec }
+            }
             files = (j["files"] as? [String:String]) ?? [:]
             hostId = (j["host"] as? NSNumber)?.intValue ?? 0
             let ppl = (j["members"] as? [[String:Any]] ?? []).compactMap { m -> Member? in
@@ -583,7 +614,7 @@ struct ProfileScreen:View {
                 else if !otherDevice {
                     // (build 35) with friends in the session the copies go up at once, not only after someone asked
                     if (j["needLive"] as? Bool ?? false) || members.count > 1 { shareCopies(p,s,rid:rid) }
-                    if members.count > 1, let fp = s["fp"] as? String { sendExtras(p,fp:fp,rid:rid) }
+                    if members.count > 1, let fp = s["fp"] as? String { sendExtras(p,fp:fp,key:nk(t) + "|" + nk(a),rid:rid) }
                 }
             } else { song = ""; missing = false; copy = false }
             // (build 33) the copy streams but doesn't play (slow Wi-Fi): fetch the whole file, live sound meanwhile
@@ -593,9 +624,8 @@ struct ProfileScreen:View {
                 if slowSince == nil { slowSince = Date() }
                 if Date().timeIntervalSince(slowSince!) > 2.5, !bridge.contains(curFp) { bridge.insert(curFp); p.drive { p.pauseForHandoff() } }
             } else { slowSince = nil }
+            // (6.10) a copy that streams well is not fetched a second time as a file (it was: the same song twice over the network)
             if bridge.contains(curFp), let path = files[curFp], let u = URL(string:path,relativeTo:API.root)?.absoluteURL { fetchCopy(curFp,u,p:p) }
-            // a copy that streams well is also kept as a file, so going back to it starts at once
-            else if !host, copy, !curFp.isEmpty, p.current?.id == "tog:" + curFp, p.seconds > 8, !p.waiting, localCopy[curFp] == nil, let path = files[curFp], let u = URL(string:path,relativeTo:API.root)?.absoluteURL { fetchCopy(curFp,u,p:p) }
             let nowBridging = !host && copy && bridge.contains(curFp)
             if nowBridging != bridging { bridging = nowBridging }
             // (build 26) live sound: without the song on this phone, hear the host's sound instead of silence
@@ -624,32 +654,35 @@ struct ProfileScreen:View {
     }
     private func follow(_ p:Player,_ s:[String:Any],_ title:String,_ artist:String,now:Double,rid:String,xfp:String?) {
         let key = nk(title) + "|" + nk(artist)
-        let mine = p.songs.filter { nk($0.title) + "|" + nk($0.artist) == key }
+        let mine = mySongs(p,key,length:(s["dur"] as? NSNumber)?.doubleValue ?? 0)
         let playing = s["playing"] as? Bool ?? false
         let at = s["at"] as? Double ?? now, pos = s["pos"] as? Double ?? 0
-        let want = pos + (playing ? max(0,(now - at) / 1000) + 0.25 : 0)
+        let want = pos + (playing ? max(0,(now - at) / 1000) + lag : 0)
         let fp = s["fp"] as? String ?? ""
         prefetch(s["next"] as? [String:Any],p:p)
         // (build 32) no copy here: the host's shared copy (with its cover and lyrics), else silence until it's there
         var pick = mine.first
-        var waitExtras = false
         if pick == nil, !fp.isEmpty, let path = files[fp] ?? (localCopy[fp] != nil ? "" : nil) { // (build 33) or the file kept from earlier in this session
-            // the cover and lyrics come first (at most 2 seconds), so the song starts with them
-            if firstSeen[fp] == nil { firstSeen[fp] = Date() }
+            // (6.10) the sound doesn't wait for the cover and lyrics any more (it waited up to 2 seconds): they are
+            // asked for at once and appear on the playing song when they arrive
             if xfp == fp { extras(fp,rid:rid,p:p) }
-            waitExtras = !extrasDone.contains(fp) && Date().timeIntervalSince(firstSeen[fp]!) < 2
             pick = tempSong(fp,s,path:path)
         }
         copy = mine.isEmpty && pick != nil
         if key != lastKey { lastKey = key; missing = mine.isEmpty; if mine.isEmpty && p.playing && p.current?.id != pick?.id { p.drive { p.pauseForHandoff() } } }
-        guard let song = pick, !(waitExtras && p.current?.id != song.id) else { return }
+        guard let song = pick else { return }
         if bridge.contains(fp) && song.id.hasPrefix("tog:") { return } // (build 33) live sound plays until the whole file is here
-        if p.current?.id != song.id || reload == fp { reload = ""; p.drive { p.begin([song],at:0,from:"Listening together",position:want) }; return }
-        if abs(p.seconds - want) > 1.2 { p.drive { p.seek(want) } }
+        if p.current?.id != song.id || reload == fp { reload = ""; nudgedAt = Date()
+            // (6.10) the host is paused: the song is loaded at its place and stays silent (it sounded for a moment before)
+            p.drive { p.begin([song],at:0,from:"Listening together",position:want); if !playing { p.pauseForHandoff() } }
+            return }
+        // (6.10) a gap over 0.75 s is closed at once (was 1.2 s); a small one at most every 5 seconds and never while loading
+        if SessionSync.shouldSeek(off:abs(p.seconds - want),playing:playing,sinceLast:Date().timeIntervalSince(nudgedAt),loading:playing && p.waiting) { nudgedAt = Date(); p.drive { p.seek(want) } }
         if playing != p.playing { p.drive { p.toggle() } }
     }
     private static let tempDir:URL = {
         let u = FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("Listening together",isDirectory:true)
+        try? FileManager.default.removeItem(at:u) // (6.10) copies left by a session that ended with the app (it was closed or crashed)
         try? FileManager.default.createDirectory(at:u,withIntermediateDirectories:true)
         return u
     }()
@@ -666,7 +699,7 @@ struct ProfileScreen:View {
         guard let next, let fp = next["fp"] as? String, let path = files[fp], localCopy[fp] == nil,
               let url = URL(string:path,relativeTo:API.root)?.absoluteURL else { return }
         let key = nk(next["title"] as? String ?? "") + "|" + nk(next["artist"] as? String ?? "")
-        if p.songs.contains(where:{ nk($0.title) + "|" + nk($0.artist) == key }) { return } // I have that one myself
+        if !mySongs(p,key,length:(next["dur"] as? NSNumber)?.doubleValue ?? 0).isEmpty { return } // I have that one myself
         fetchCopy(fp,url,p:p)
     }
     /// (build 33) One shared copy as a whole file on this phone, kept until the session ends. A failed download is tried again.
@@ -732,11 +765,14 @@ struct ProfileScreen:View {
             guard let fp, let song, files[fp] == nil, !sharing.contains(fp), Date() > (shareFailed[fp] ?? .distantPast) else { continue }
             let tries = shareTries[fp] ?? 0
             let local = MyMusic.shared.file(song.id) ?? Downloads.shared.file(song.id)?.url
-            guard let local, let size = (try? FileManager.default.attributesOfItem(atPath:local.path))?[.size] as? Int, size > 0, size < 95 * 1024 * 1024 else { shareFailed[fp] = Date().addingTimeInterval(300); continue } // not on this phone: live sound plays instead
+            // (6.10) at most 70 MB and 10 minutes per copy (the numbers come from cukees.com); anything else plays as live sound
+            let length = fp == (s["fp"] as? String) ? p.duration : (song.m.duration ?? 0)
+            guard length <= limSeconds else { shareFailed[fp] = Date().addingTimeInterval(300); continue }
+            guard let local, let size = (try? FileManager.default.attributesOfItem(atPath:local.path))?[.size] as? Int, size > 0, size <= limBytes else { shareFailed[fp] = Date().addingTimeInterval(300); continue } // not on this phone: live sound plays instead
             sharing.insert(fp)
             let ext = local.pathExtension.lowercased()
             let type = ["mp3":"audio/mpeg","m4a":"audio/mp4","aac":"audio/aac","flac":"audio/flac","wav":"audio/wav","aif":"audio/aiff","aiff":"audio/aiff","caf":"audio/x-caf","mp4":"audio/mp4","alac":"audio/mp4"][ext] ?? "audio/mpeg"
-            var req = URLRequest(url:URL(string:"/api/together/\(rid)/file?fp=" + (fp.addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? fp),relativeTo:API.root)!.absoluteURL)
+            var req = URLRequest(url:URL(string:"/api/together/\(rid)/file?fp=" + (fp.addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? fp) + "&dur=\(Int(length.rounded()))",relativeTo:API.root)!.absoluteURL)
             req.httpMethod = "PUT"; req.setValue("1",forHTTPHeaderField:"X-Brew"); req.setValue(type,forHTTPHeaderField:"Content-Type")
             Task {
                 defer { sharing.remove(fp) }
@@ -757,8 +793,9 @@ struct ProfileScreen:View {
     }
     /// (build 35) The cover and the lyrics of what this iPhone plays, for the friends in the session (once per song).
     private var xSent = ""
-    private func sendExtras(_ p:Player,fp:String,rid:String) {
-        guard xSent != fp, let song = p.current, songFpKey(song) == songFpKey(p.current) else { return }
+    private func sendExtras(_ p:Player,fp:String,key:String,rid:String) {
+        // (6.10) only when this iPhone plays the song the session shows (the check compared the song with itself)
+        guard xSent != fp, let song = p.current, songFpKey(song) == key else { return }
         xSent = fp
         let id = song.id, coverAt = Cover.url(song,large:true) ?? Cover.url(song,large:false), has = song.hasLyrics == true
         Task {
@@ -782,7 +819,7 @@ struct ProfileScreen:View {
                     if !lines.isEmpty { body["lyrics"] = ["synced":model.synced == true,"lines":lines] }
                 }
             }
-            guard self.id == rid, xSent == fp, body["cover"] != nil || body["lyrics"] != nil else { return }
+            guard self.id == rid, xSent == fp, p.current?.id == id, body["cover"] != nil || body["lyrics"] != nil else { if xSent == fp && p.current?.id != id { xSent = "" }; return }
             if (try? await API.call("/api/together/\(rid)/extra",body,method:"PUT")) == nil, xSent == fp { xSent = "" }
         }
     }
@@ -803,7 +840,7 @@ struct ProfileScreen:View {
         copy = false; files = [:]; extraFor = ""; sharing.removeAll(); shareFailed.removeAll(); shareTries.removeAll()
         bridge.removeAll(); bridging = false; slowSince = nil; reload = ""; localCopy.removeAll(); fetchFailed.removeAll(); members = []; hostId = 0
         if let p = player, p.current?.id.hasPrefix("tog:") == true { p.pauseForHandoff() }
-        extrasDone.removeAll(); firstSeen.removeAll()
+        extrasDone.removeAll(); firstSeen.removeAll(); nudgedAt = .distantPast; lag = 0.1; mineCount = -1
         TempSongs.clear()
         try? FileManager.default.removeItem(at:Together.tempDir)
         try? FileManager.default.createDirectory(at:Together.tempDir,withIntermediateDirectories:true)

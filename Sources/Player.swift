@@ -416,6 +416,7 @@ import MediaPlayer
         }
     }
     func reset() {
+        if Together.shared.id != nil { Together.shared.leave() } // (6.10) signing out also leaves a listening session (its timer and its copies went on)
         relay.reset()
         BrewSocial.shared.signedOut()
         sample = false; visitor = false; guest = false; owner = false; artistArt = [:]
