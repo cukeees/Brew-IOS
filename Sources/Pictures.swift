@@ -8,20 +8,8 @@ import UIKit
 @MainActor final class PhonePictures: ObservableObject {
     static let shared = PhonePictures()
     @Published private(set) var map:[String:String]
-    private static let storeKey = "brewPhonePictures"
-    nonisolated static let folder:URL = {
-        let u = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("Brew pictures",isDirectory:true)
-        try? FileManager.default.createDirectory(at:u,withIntermediateDirectories:true)
-        return u
-    }()
-    private init() { map = UserDefaults.standard.dictionary(forKey:PhonePictures.storeKey) as? [String:String] ?? [:] }
-    /// Safe from any thread (the library is built off the main thread).
-    nonisolated static func key(_ card:String) -> String? { (UserDefaults.standard.dictionary(forKey:storeKey) as? [String:String])?[card] }
-    nonisolated static func url(_ key:String,large:Bool) -> URL? {
-        guard key.hasPrefix("pic_"), key.dropFirst(4).allSatisfy({ $0.isLetter || $0.isNumber }) else { return nil }
-        let u = folder.appendingPathComponent(key + (large ? ".jpg" : ".t.jpg"))
-        return FileManager.default.fileExists(atPath:u.path) ? u : nil
-    }
+    nonisolated static var folder:URL { PicturePaths.folder }
+    private init() { map = UserDefaults.standard.dictionary(forKey:PicturePaths.storeKey) as? [String:String] ?? [:] }
     /// A square picture: 1000 px and a 400 px thumbnail, like the covers on the PC.
     static func squares(_ data:Data) -> (full:Data,thumb:Data)? {
         guard let img = UIImage(data:data) else { return nil }
@@ -54,7 +42,7 @@ import UIKit
         guard let old = map[card] else { return }
         for s in [".jpg",".t.jpg"] { try? FileManager.default.removeItem(at:PhonePictures.folder.appendingPathComponent(old + s)) }
     }
-    private func save() { UserDefaults.standard.set(map,forKey:PhonePictures.storeKey) }
+    private func save() { UserDefaults.standard.set(map,forKey:PicturePaths.storeKey) }
 }
 
 extension Song {

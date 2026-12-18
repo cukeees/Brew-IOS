@@ -301,7 +301,7 @@ struct Catalog {
         }
         for (key, tracks) in byArtist {
             var card = CollectionCard(id:"artist:"+key, name:names[key] ?? key, subtitle:CollectionCard.count(tracks.count), tracks:tracks)
-            if let pic = PhonePictures.key("artist:" + key) ?? art[key], let lead = tracks.first { // (build 32) a picture chosen on this iPhone first
+            if let pic = PicturePaths.key("artist:" + key) ?? art[key], let lead = tracks.first { // (build 32) a picture chosen on this iPhone first
                 card.face = lead.pictured(pic)
             } else {
                 card.face = tracks.first { $0.cover != nil }
@@ -346,5 +346,21 @@ extension Catalog {
             let others = list.filter { $0.id != main.id } + (versions[k] ?? []).filter { !inList.contains($0.id) }
             return VersionGroup(key:k, main:main, members:[main] + others)
         }
+    }
+}
+
+/// (build 32) Where pictures chosen on this iPhone live (PhonePictures in Pictures.swift keeps the list). Safe from any thread.
+enum PicturePaths {
+    static let storeKey = "brewPhonePictures"
+    static let folder:URL = {
+        let u = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("Brew pictures",isDirectory:true)
+        try? FileManager.default.createDirectory(at:u,withIntermediateDirectories:true)
+        return u
+    }()
+    static func key(_ card:String) -> String? { (UserDefaults.standard.dictionary(forKey:storeKey) as? [String:String])?[card] }
+    static func url(_ key:String,large:Bool) -> URL? {
+        guard key.hasPrefix("pic_"), key.dropFirst(4).allSatisfy({ $0.isLetter || $0.isNumber }) else { return nil }
+        let u = folder.appendingPathComponent(key + (large ? ".jpg" : ".t.jpg"))
+        return FileManager.default.fileExists(atPath:u.path) ? u : nil
     }
 }
