@@ -235,11 +235,12 @@ enum LiveTap {
                 }
                 if out.frameLength > 0, let p = out.int16ChannelData?[0] { BrewAudioDevice.shared.outgoing.write(p,frames:Int(out.frameLength)) }
             })
-        var tap:MTAudioProcessingTap?
-        guard MTAudioProcessingTapCreate(kCFAllocatorDefault,&callbacks,kMTAudioProcessingTapCreationFlag_PostEffects,&tap) == noErr, let tap else {
+        var made:Unmanaged<MTAudioProcessingTap>?
+        guard MTAudioProcessingTapCreate(kCFAllocatorDefault,&callbacks,kMTAudioProcessingTapCreationFlag_PostEffects,&made) == noErr, let made else {
             Unmanaged<Box>.fromOpaque(callbacks.clientInfo!).release()
             return
         }
+        let tap = made.takeRetainedValue()
         let params = AVMutableAudioMixInputParameters(track:track)
         params.audioTapProcessor = tap
         let mix = AVMutableAudioMix()
