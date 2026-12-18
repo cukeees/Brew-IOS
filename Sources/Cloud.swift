@@ -125,7 +125,7 @@ struct GetStarted:View {
                             Spacer(minLength:0)
                             if !ok { Image(systemName:"chevron.right").font(.system(size:12,weight:.bold)).foregroundStyle(Color.faded) }
                         }.frame(minHeight:ok ? 30 : 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(BrewPress())
                 }
             }.padding(14).background(Color.mocha,in:RoundedRectangle(cornerRadius:16)).padding(.bottom,14)
             .sheet(isPresented:$friends) { FriendsScreen().environmentObject(p) }

@@ -96,7 +96,7 @@ struct QualityLine: View {
                 Text(quality.text(long: long)).font(.brew(12, "Bold")).foregroundStyle(.white.opacity(0.62))
                     .contentTransition(.interpolate)
             }.lineLimit(1).frame(minHeight: 22)
-        }.buttonStyle(.plain)
+        }.buttonStyle(BrewPress())
             .accessibilityLabel("File quality: " + [quality.tag?.lowercased(), quality.text(long: true)].compactMap { $0 }.joined(separator: ", "))
             .accessibilityHint(long ? "Shows less" : "Shows more")
     }

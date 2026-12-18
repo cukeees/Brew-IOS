@@ -56,8 +56,7 @@ struct SessionBar:View {
             SessionFaces(size:26,max:3)
             Button(together.host ? "End" : "Leave") { if together.host && together.members.count > 1 { ending = true } else { together.leave(); Haptics.tap() } }
                 .font(.brew(13,"ExtraBold")).foregroundStyle(Color.cream)
-                .padding(.horizontal,14).frame(height:34).background(Color.cream.opacity(0.16),in:Capsule())
-                .buttonStyle(.plain)
+                .buttonStyle(BrewPill(h:14,v:8,fill:Color.cream.opacity(0.16)))
         }
         .padding(.horizontal,10).padding(.vertical,8)
         .background(LinearGradient(colors:[Color.rose.opacity(0.5),Color.mocha],startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:16,style:.continuous))
@@ -122,7 +121,7 @@ struct SessionPanel:View {
                     HStack {
                         Text("You're hosting from another device. What plays here isn't shared.").font(.brew(12.5)).foregroundStyle(Color.latte)
                         Spacer()
-                        Button("Host from here") { together.hostHere() }.font(.brew(13,"Bold")).buttonStyle(.plain).foregroundStyle(Color.rose)
+                        Button("Host from here") { together.hostHere() }.font(.brew(13,"Bold")).buttonStyle(BrewPress()).foregroundStyle(Color.rose)
                     }
                 }
                 if together.alone { Text("A session ends after 15 minutes with nobody else in it.").font(.brew(12.5)).foregroundStyle(Color.latte) }
@@ -141,7 +140,7 @@ struct SessionPanel:View {
                     .frame(maxWidth:.infinity).padding(.vertical,13)
                     .background(Color.cream.opacity(0.12),in:Capsule())
                     .overlay(Capsule().stroke(Color.rose.opacity(0.6),lineWidth:1.5))
-            }.buttonStyle(.plain)
+            }.buttonStyle(BrewPress())
         }
         .foregroundStyle(Color.cream)
     }
@@ -157,7 +156,7 @@ struct SessionSheet:View {
                 HStack {
                     Text("Listening together").font(.custom("BagelFatOne-Regular",size:28)).foregroundStyle(Color.cream)
                     Spacer()
-                    Button { dismiss() } label: { Image(systemName:"xmark").font(.system(size:14,weight:.bold)).foregroundStyle(Color.cream).frame(width:34,height:34).background(Color.cream.opacity(0.1),in:Circle()) }.buttonStyle(.plain)
+                    Button { dismiss() } label: { Image(systemName:"xmark").font(.system(size:14,weight:.bold)).foregroundStyle(Color.cream).frame(width:34,height:34).background(Color.cream.opacity(0.1),in:Circle()) }.buttonStyle(BrewPress())
                 }
                 if together.id != nil { SessionPanel(left:{ dismiss() }).environmentObject(p) }
                 else { Text(together.endedNote.isEmpty ? "The session has ended." : together.endedNote).font(.brew(15)).foregroundStyle(Color.latte) }

@@ -140,7 +140,7 @@ struct LookPicker:View {
                     .background(Color(brew:l.palette.mocha))
                     .clipShape(RoundedRectangle(cornerRadius:12))
                     .overlay(RoundedRectangle(cornerRadius:12).stroke(on ? Color(brew:l.palette.rose) : Color.white.opacity(0.12),lineWidth:2))
-                }.buttonStyle(.plain)
+                }.buttonStyle(BrewPress())
                 .accessibilityLabel("\(l.name) look, \(l.blurb)")
                 .accessibilityAddTraits(on ? [.isSelected] : [])
             }

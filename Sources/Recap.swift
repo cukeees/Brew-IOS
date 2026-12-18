@@ -5,6 +5,22 @@ struct BrewPress:ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduce
     func makeBody(configuration:Configuration) -> some View {
         configuration.label
+            .contentShape(Rectangle().inset(by:-6)) // (build 39) the whole button takes the tap, and a little around it: no more "only the letters react"
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .scaleEffect(configuration.isPressed && !reduce ? 0.965 : 1)
+            .animation(reduce ? nil : .snappy(duration:0.16),value:configuration.isPressed)
+    }
+}
+
+/// (build 39) A filled pill whose whole shape is the button. Before, the padding and the colour sat around the button,
+/// so only the word in the middle reacted (Join, Send, Accept, Leave).
+struct BrewPill:ButtonStyle {
+    var h:CGFloat = 16, v:CGFloat = 9, fill:Color = .rose
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    func makeBody(configuration:Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal,h).padding(.vertical,v)
+            .background(fill,in:Capsule()).contentShape(Capsule())
             .opacity(configuration.isPressed ? 0.8 : 1)
             .scaleEffect(configuration.isPressed && !reduce ? 0.965 : 1)
             .animation(reduce ? nil : .snappy(duration:0.16),value:configuration.isPressed)
@@ -276,7 +292,7 @@ struct BrewRecap:View {
                             if page == i { Capsule().fill(Color.rose).matchedGeometryEffect(id:"period",in:pill) }
                         }
                         .contentShape(Capsule())
-                }.buttonStyle(.plain)
+                }.buttonStyle(BrewPress())
             }
         }.padding(4).background(Color.mocha,in:Capsule())
     }

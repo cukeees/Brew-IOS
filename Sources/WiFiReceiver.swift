@@ -17,6 +17,10 @@ import SwiftUI
     @Published private(set) var running = false
     @Published private(set) var address: String?
     @Published private(set) var problem: String?
+    /// (build 39) the receiver is being set up (it used to block the whole app for up to 5 seconds)
+    @Published private(set) var starting = false
+    /// (build 39) true only when this iPhone really has no Wi-Fi address; any other problem says what it is
+    @Published private(set) var noWiFi = false
     @Published private(set) var received = 0
     @Published private(set) var added = 0
     @Published private(set) var same = 0
@@ -31,6 +35,9 @@ import SwiftUI
     private var importing = false
     private var finishing = false
     private var idle: Task<Void,Never>?
+    private var attempt = 0
+    /// (build 39) one address for as long as Brew runs, so a page that is already open on the computer keeps working
+    private let code = LocalUploadServer.newCode()
 
     nonisolated static var staging: URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Brew Wi-Fi",isDirectory:true)
@@ -39,29 +46,39 @@ import SwiftUI
     }
 
     func start() {
-        guard !running else { return }
-        problem = nil; received = 0; added = 0; same = 0; failed = 0; lyrics = 0; current = ""
+        guard !running, !starting else { return }
+        problem = nil; noWiFi = false; received = 0; added = 0; same = 0; failed = 0; lyrics = 0; current = ""
         guard let ip = LocalUploadServer.wifiAddress() else {
+            noWiFi = true
             problem = "Connect this iPhone to Wi-Fi first (the same network as your computer)."
             return
         }
         try? FileManager.default.removeItem(at:WiFiReceiver.staging)
-        let code = LocalUploadServer.newCode()
         let srv = LocalUploadServer(code:code)
         srv.events = { [weak self] event in Task { @MainActor in self?.handle(event) } }
-        do {
-            let port = try srv.start()
-            server = srv
-            address = "http://\(ip):\(port)/\(code)/"
-            running = true
-            UIApplication.shared.isIdleTimerDisabled = true   // the phone must stay awake while the computer sends
-            touch()
-        } catch {
-            problem = "Couldn't start Wi-Fi transfer: \(error.localizedDescription)"
+        starting = true; attempt += 1
+        let mine = attempt, code = self.code
+        // (build 39) set up off the main thread: the screen opens at once and shows the address when it is ready
+        srv.start { [weak self] result in
+            Task { @MainActor in
+                guard let self, self.attempt == mine, self.starting else { srv.stop(); return }
+                self.starting = false
+                switch result {
+                case .success(let port):
+                    self.server = srv
+                    self.address = "http://\(ip):\(port)/\(code)/"
+                    self.running = true
+                    UIApplication.shared.isIdleTimerDisabled = true   // the phone must stay awake while the computer sends
+                    self.touch()
+                case .failure(let error):
+                    self.problem = "Brew couldn't open its Wi-Fi receiver (\(error.localizedDescription)). If iPhone Settings → Privacy & Security → Local Network has Brew switched off, switch it on."
+                }
+            }
         }
     }
 
     func stop() {
+        if starting { starting = false; attempt += 1 }
         guard running else { return }
         server?.stop(); server = nil
         running = false; address = nil
@@ -161,29 +178,42 @@ final class LocalUploadServer: @unchecked Sendable {
         return String((0..<8).map { _ in letters[Int.random(in:0..<letters.count)] })
     }
 
-    func start() throws -> UInt16 {
+    /// (build 39) Answers once, on the server's own queue: the port it listens on, or why it can't. Port 8765 first
+    /// (the address stays the same from one time to the next); if that one is still taken or doesn't come up within
+    /// 4 seconds, any free port.
+    func start(_ done:@escaping @Sendable (Result<UInt16,Error>) -> Void) { open(fixed:true,done) }
+    private func open(fixed:Bool,_ done:@escaping @Sendable (Result<UInt16,Error>) -> Void) {
         let params = NWParameters.tcp
         params.requiredInterfaceType = .wifi          // never mobile data
         params.allowLocalEndpointReuse = true
-        let l: NWListener
-        if let fixed = NWEndpoint.Port(rawValue:8765), let x = try? NWListener(using:params,on:fixed) { l = x }
-        else { l = try NWListener(using:params) }
+        let made: NWListener?
+        if fixed, let port = NWEndpoint.Port(rawValue:8765) { made = try? NWListener(using:params,on:port) }
+        else { made = try? NWListener(using:params) }
+        guard let l = made else {
+            if fixed { open(fixed:false,done) } else { done(.failure(URLError(.cannotConnectToHost))) }
+            return
+        }
         l.newConnectionHandler = { [weak self] c in self?.accept(c) }
-        let ready = DispatchSemaphore(value:0)
-        let box = FailureBox()
-        l.stateUpdateHandler = { state in
+        let once = FirstCallOnly()
+        l.stateUpdateHandler = { [weak self] state in
             switch state {
-            case .ready: ready.signal()
-            case .failed(let e): box.error = e; ready.signal()
+            case .ready:
+                guard once.take() else { return }
+                if let port = l.port?.rawValue { self?.listener = l; done(.success(port)) }
+                else { l.cancel(); done(.failure(URLError(.cannotConnectToHost))) }
+            case .failed(let e):
+                guard once.take() else { return }
+                l.cancel()
+                if fixed, let self { self.open(fixed:false,done) } else { done(.failure(e)) }
             default: break
             }
         }
         l.start(queue:queue)
-        _ = ready.wait(timeout:.now() + 5)
-        if let failure = box.error { l.cancel(); throw failure }
-        guard let port = l.port?.rawValue else { l.cancel(); throw URLError(.cannotConnectToHost) }
-        listener = l
-        return port
+        queue.asyncAfter(deadline:.now() + 4) { [weak self] in
+            guard once.take() else { return }
+            l.cancel()
+            if fixed, let self { self.open(fixed:false,done) } else { done(.failure(URLError(.timedOut))) }
+        }
     }
     func stop() { listener?.cancel(); listener = nil }
 
@@ -353,7 +383,7 @@ function next(){const it=q.shift();if(!it){busy=false;fetch('done',{method:'POST
  const x=new XMLHttpRequest();let last=0;x.open('PUT','up?n='+encodeURIComponent(f.name));
  x.upload.onprogress=e=>{sent+=e.loaded-last;last=e.loaded;paint()};
  x.onload=()=>{sent+=f.size-last;if(x.status===200){done++;li.className='ok';li.lastChild.textContent='sent'}else{bad++;li.className='bad';li.lastChild.textContent=x.responseText||('error '+x.status)}paint();next()};
- x.onerror=()=>{bad++;li.className='bad';li.lastChild.textContent='connection lost: is Brew still open?';sent+=f.size-last;paint();next()};
+ x.onerror=()=>{sent-=last;paint();const n=(it[2]||0)+1;if(n<=4){it[2]=n;li.lastChild.textContent='connection lost, trying again ('+n+' of 4)';setTimeout(()=>{q.unshift(it);next()},n*2000)}else{bad++;sent+=f.size;li.className='bad';li.lastChild.textContent='connection lost: is Brew still open on the iPhone, on this screen?';paint();next()}};
  x.send(f)}
 async function poll(){try{const r=await (await fetch('status')).json();if(r.received!=null)sum.textContent=`${r.added||0} added to Brew · ${r.same||0} already there${r.failed?` · ${r.failed} couldn't play`:''}${r.lyrics?` · ${r.lyrics} lyrics`:''}`;if(r.busy)setTimeout(poll,1500)}catch{}}
 async function walk(entry,out){if(entry.isFile){out.push(await new Promise(r=>entry.file(r)));return}if(entry.isDirectory){const rd=entry.createReader();let batch;do{batch=await new Promise(r=>rd.readEntries(r));for(const e of batch)await walk(e,out)}while(batch.length)}}
@@ -376,14 +406,15 @@ struct WiFiReceiveSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment:.leading,spacing:16) {
-                    if wifi.address == nil, wifi.problem != nil {
+                    if wifi.address == nil, let problem = wifi.problem {
                         // (build 35) no Wi-Fi (mobile data only): say so plainly instead of an empty "open this address"
+                        // (build 39) "isn't on Wi-Fi" only when that is the reason; anything else says what went wrong
                         VStack(alignment:.leading,spacing:10) {
-                            Label("This iPhone isn't on Wi-Fi",systemImage:"wifi.slash").font(.brew(18,"ExtraBold")).foregroundStyle(Color.rose)
-                            Text("Copying from your computer only works over Wi-Fi, not over mobile data. Connect this iPhone to the same Wi-Fi as your computer, then tap Try again.").font(.brew(14)).foregroundStyle(Color.cream)
+                            Label(wifi.noWiFi ? "This iPhone isn't on Wi-Fi" : "Copy from computer couldn't start",systemImage:wifi.noWiFi ? "wifi.slash" : "exclamationmark.triangle").font(.brew(18,"ExtraBold")).foregroundStyle(Color.rose)
+                            Text(wifi.noWiFi ? "Copying from your computer only works over Wi-Fi, not over mobile data. Connect this iPhone to the same Wi-Fi as your computer, then tap Try again." : problem + " Then tap Try again.").font(.brew(14)).foregroundStyle(Color.cream)
                             Button { wifi.start() } label: {
                                 Text("Try again").font(.brew(15,"ExtraBold")).foregroundStyle(Color.ink).frame(maxWidth:.infinity).padding(.vertical,11).background(Color.rose,in:Capsule()).contentShape(Capsule())
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(BrewPress())
                         }.padding().frame(maxWidth:.infinity,alignment:.leading).background(Color.mocha,in:RoundedRectangle(cornerRadius:14))
                     } else {
                         Text("On your computer, open this address in a web browser (Chrome, Edge, Firefox, Safari):").font(.brew(15)).foregroundStyle(Color.latte)

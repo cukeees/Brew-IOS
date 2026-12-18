@@ -113,6 +113,7 @@ struct Shelf: View {
             .sheet(isPresented: $news) { WhatsNew().environmentObject(p) }
             .onChange(of: p.friendsOpen) { if p.friendsOpen { p.friendsOpen = false; detail = nil; tab = .friends } } // (build 34) "Friends" anywhere goes to the tab
             .sheet(isPresented: $p.sessionOpen) { SessionSheet().environmentObject(p) }
+            .sheet(isPresented: $p.wifiOpen) { WiFiReceiveSheet().environmentObject(p) } // (build 39)
     }
 
     private var animatedShelf: some View {

@@ -164,7 +164,7 @@ struct NewPlaylistSheet:View {
             Button(action:create) {
                 Text(saving ? "Making it…" : "Create").font(.brew(16,"ExtraBold")).foregroundStyle(Color.ink)
                     .frame(maxWidth:.infinity).padding(.vertical,14).background(Color.rose,in:Capsule())
-            }.buttonStyle(.plain)
+            }.buttonStyle(BrewPress())
             .disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || saving)
             .opacity(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? 0.5 : 1)
             Spacer(minLength:0)
@@ -207,7 +207,7 @@ struct RenamePlaylistSheet:View {
                 .submitLabel(.done).onSubmit(save)
             Button(action:save) {
                 Text("Save").font(.brew(16,"ExtraBold")).foregroundStyle(Color.ink).frame(maxWidth:.infinity).padding(.vertical,14).background(Color.rose,in:Capsule())
-            }.buttonStyle(.plain).disabled(name.trimmingCharacters(in:.whitespaces).isEmpty)
+            }.buttonStyle(BrewPress()).disabled(name.trimmingCharacters(in:.whitespaces).isEmpty)
             Spacer(minLength:0)
         }
         .padding(.horizontal,24).foregroundStyle(Color.cream)

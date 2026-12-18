@@ -68,7 +68,7 @@ struct FriendsLink:View {
                 Spacer()
                 Image(systemName:"chevron.right").foregroundStyle(Color.faded)
             }.padding(14).background(Color.mocha,in:RoundedRectangle(cornerRadius:16))
-        }.buttonStyle(.plain).padding(.vertical,10)
+        }.buttonStyle(BrewPress()).padding(.vertical,10)
         // (build 33) the sheet itself lives at the top of the app (Shelf), so it opens from every page
     }
 }
@@ -128,7 +128,7 @@ struct FriendsScreen:View {
             Text(label).font(.brew(13,"Bold")).padding(.horizontal,12).padding(.vertical,7)
                 .foregroundStyle(on ? Color.ink : Color.cream)
                 .background(on ? Color.rose : Color.cream.opacity(0.08),in:Capsule())
-        }.buttonStyle(.plain)
+        }.buttonStyle(BrewPress())
     }
 
     var body:some View {
@@ -138,7 +138,7 @@ struct FriendsScreen:View {
                     HStack {
                         Text("Friends").font(.custom("BagelFatOne-Regular",size:38)).foregroundStyle(Color.cream)
                         Spacer()
-                        if !embedded { Button { dismiss() } label: { Image(systemName:"xmark").font(.system(size:15,weight:.bold)).frame(width:36,height:36).background(Color.cream.opacity(0.08),in:Circle()) }.buttonStyle(.plain) }
+                        if !embedded { Button { dismiss() } label: { Image(systemName:"xmark").font(.system(size:15,weight:.bold)).frame(width:36,height:36).background(Color.cream.opacity(0.08),in:Circle()) }.buttonStyle(BrewPress()) }
                     }
                     if !net.online { OfflineNote(text:"Friends and listening together need the internet.") }
                     if let d = data { content(d) }
@@ -175,11 +175,11 @@ struct FriendsScreen:View {
                     Spacer()
                     Image(systemName:"chevron.right").foregroundStyle(Color.faded)
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(BrewPress())
             Button { withAnimation(.snappy) { settings.toggle() } } label: {
                 HStack { Text("Privacy and what friends see").font(.brew(14,"Bold")); Spacer(); Image(systemName:settings ? "chevron.up" : "chevron.down").font(.system(size:12,weight:.bold)) }
                     .foregroundStyle(Color.latte).contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(BrewPress())
             if settings {
                 Text("Who sees your profile and charts").font(.brew(13,"Bold")).foregroundStyle(Color.latte)
                 HStack(spacing:8) {
@@ -216,7 +216,7 @@ struct FriendsScreen:View {
                 }
                 Spacer()
                 Button("Join") { if let r = f.room { together.player = p; together.join(r); Haptics.tap(); if !embedded { dismiss() } } }
-                    .font(.brew(14,"ExtraBold")).foregroundStyle(Color.ink).padding(.horizontal,16).padding(.vertical,9).background(Color.rose,in:Capsule()).buttonStyle(.plain)
+                    .font(.brew(14,"ExtraBold")).foregroundStyle(Color.ink).buttonStyle(BrewPill(h:16,v:9))
             }
             .padding(14).background(LinearGradient(colors:[Color.rose.opacity(0.28),Color.mocha],startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:20,style:.continuous))
         }
@@ -228,7 +228,7 @@ struct FriendsScreen:View {
                     .padding(10).background(Color.roast.opacity(0.6),in:RoundedRectangle(cornerRadius:12))
                     .onChange(of:addName) { _, v in Task { await find(v) } }
                 Button("Send") { let n = addName; addName = ""; found = []; Task { await act("/api/social/request",["username":n],ok:"Request sent") } }
-                    .font(.brew(14,"ExtraBold")).foregroundStyle(Color.ink).padding(.horizontal,14).padding(.vertical,10).background(Color.rose,in:Capsule()).buttonStyle(.plain)
+                    .font(.brew(14,"ExtraBold")).foregroundStyle(Color.ink).buttonStyle(BrewPill(h:14,v:10))
                     .disabled(addName.trimmingCharacters(in:.whitespaces).count < 3 || busy).opacity(addName.trimmingCharacters(in:.whitespaces).count < 3 ? 0.5 : 1)
             }
             ForEach(found,id:\.self) { u in
@@ -239,7 +239,7 @@ struct FriendsScreen:View {
                         Spacer()
                         Text(u.friend == true ? "Friends" : u.asked == true ? "Asked" : "Add").font(.brew(13,"ExtraBold")).foregroundStyle(u.friend == true || u.asked == true ? Color.faded : Color.rose)
                     }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                }.buttonStyle(BrewPress())
             }
             if !notice.isEmpty { Text(notice).font(.brew(13)).foregroundStyle(Color.latte) }
         }
@@ -251,15 +251,15 @@ struct FriendsScreen:View {
                     Text("@" + u.username).font(.brew(15,"Bold"))
                     Spacer()
                     Button("Accept") { Task { await act("/api/social/accept",["id":u.id],ok:"You're friends now") } }
-                        .font(.brew(13,"ExtraBold")).foregroundStyle(Color.ink).padding(.horizontal,14).padding(.vertical,8).background(Color.rose,in:Capsule()).buttonStyle(.plain)
-                    Button("Not now") { Task { await act("/api/social/decline",["id":u.id]) } }.font(.brew(13,"Bold")).foregroundStyle(Color.latte).buttonStyle(.plain)
+                        .font(.brew(13,"ExtraBold")).foregroundStyle(Color.ink).buttonStyle(BrewPill(h:14,v:8))
+                    Button("Not now") { Task { await act("/api/social/decline",["id":u.id]) } }.font(.brew(13,"Bold")).foregroundStyle(Color.latte).buttonStyle(BrewPress())
                 }.padding(12).background(Color.mocha.opacity(0.85),in:RoundedRectangle(cornerRadius:18,style:.continuous))
             }
         }
         if !d.outgoing.isEmpty {
             heading("Waiting for an answer")
             ForEach(d.outgoing) { u in
-                HStack { Face(name:u.username,animal:u.animal,size:34,id:u.id,av:u.av); Text("@" + u.username).font(.brew(15)); Spacer(); Button("Cancel") { Task { await act("/api/social/cancel",["id":u.id]) } }.font(.brew(13,"Bold")).foregroundStyle(Color.latte).buttonStyle(.plain) }
+                HStack { Face(name:u.username,animal:u.animal,size:34,id:u.id,av:u.av); Text("@" + u.username).font(.brew(15)); Spacer(); Button("Cancel") { Task { await act("/api/social/cancel",["id":u.id]) } }.font(.brew(13,"Bold")).foregroundStyle(Color.latte).buttonStyle(BrewPress()) }
                     .padding(.horizontal,12).padding(.vertical,8)
             }
         }
@@ -285,7 +285,7 @@ struct FriendsScreen:View {
                 .padding(12).frame(maxWidth:.infinity,alignment:.leading)
                 .background(Color.mocha.opacity(f.live != nil ? 1 : 0.6),in:RoundedRectangle(cornerRadius:18,style:.continuous))
                 .contentShape(RoundedRectangle(cornerRadius:18,style:.continuous))
-            }.buttonStyle(.plain)
+            }.buttonStyle(BrewPress())
         }
         if !d.reacts.isEmpty {
             heading("Reactions")
@@ -310,7 +310,7 @@ struct FriendsScreen:View {
                 if !together.endedNote.isEmpty { Text(together.endedNote).font(.brew(13)).foregroundStyle(Color.pale) }
                 Button { Task { await together.start(p) } } label: {
                     Text("Start a session").font(.brew(15,"ExtraBold")).foregroundStyle(Color.ink).frame(maxWidth:.infinity).padding(.vertical,12).background(Color.rose,in:Capsule())
-                }.buttonStyle(.plain)
+                }.buttonStyle(BrewPress())
                 notice("Your music is shared with the friends who join: they hear your songs, and a friend who doesn't have a song gets a temporary copy of it for the session, deleted when it ends.")
             } else {
                 SessionPanel(left:{ Task { await load() } }).environmentObject(p)
@@ -839,7 +839,7 @@ struct ProfileScreen:View {
         xSent = ""
         copy = false; files = [:]; extraFor = ""; sharing.removeAll(); shareFailed.removeAll(); shareTries.removeAll()
         bridge.removeAll(); bridging = false; slowSince = nil; reload = ""; localCopy.removeAll(); fetchFailed.removeAll(); members = []; hostId = 0
-        if let p = player, p.current?.id.hasPrefix("tog:") == true { p.pauseForHandoff() }
+        player?.dropSessionCopy() // (build 39) the host's song is gone from the player, not only paused
         extrasDone.removeAll(); firstSeen.removeAll(); nudgedAt = .distantPast; lag = 0.1; mineCount = -1
         TempSongs.clear()
         try? FileManager.default.removeItem(at:Together.tempDir)

@@ -140,7 +140,6 @@ struct MyMusicPanel:View {
     var big = false
     @State private var picking = false
     @State private var confirm = false
-    @State private var wifi = false
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
             if big {
@@ -166,12 +165,12 @@ struct MyMusicPanel:View {
                 Button { picking = true } label: {
                     Label("Add from Files",systemImage:"folder.badge.plus").font(.brew(16,"ExtraBold")).frame(maxWidth:.infinity).padding(.vertical,12)
                         .background(Color.rose,in:Capsule()).foregroundStyle(Color.roast).contentShape(Capsule())
-                }.buttonStyle(.plain).disabled(!mine.importing.isEmpty) // (build 35) the whole pill takes the tap; not greyed out during a sync
+                }.buttonStyle(BrewPress()).disabled(!mine.importing.isEmpty) // (build 35) the whole pill takes the tap; not greyed out during a sync
                 // (6.3) like foobar2000: the computer sends straight to this iPhone over Wi-Fi
-                Button { wifi = true } label: {
+                Button { p.wifiOpen = true } label: { // (build 39) opened from the top of the app: this panel disappears when the first song arrives
                     Label("Copy from computer over Wi-Fi",systemImage:"wifi").font(.brew(16,"ExtraBold")).frame(maxWidth:.infinity).padding(.vertical,12)
                         .overlay(Capsule().stroke(Color.rose,lineWidth:2)).foregroundStyle(Color.rose).contentShape(Capsule())
-                }.buttonStyle(.plain)
+                }.buttonStyle(BrewPress())
                 Text("With a cable: Apple Devices (Windows) or Finder (Mac) → your iPhone → Files → Brew. Or drop music into Files → On My iPhone → Brew. Brew adds it the next time it opens.")
                     .font(.brew(13)).foregroundStyle(Color.latte)
                 HStack {
@@ -191,7 +190,6 @@ struct MyMusicPanel:View {
                 }
             }.padding().background(Color.mocha,in:RoundedRectangle(cornerRadius:16))
         }
-        .sheet(isPresented:$wifi) { WiFiReceiveSheet().environmentObject(p) }
         .fileImporter(isPresented:$picking,allowedContentTypes:MyMusic.pickerTypes,allowsMultipleSelection:true) { result in
             guard case .success(let urls) = result, !urls.isEmpty else { return }
             Task {

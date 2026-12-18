@@ -478,6 +478,8 @@ import MediaPlayer
     /// (build 33) the Friends screen, opened from anywhere (one sheet at the top of the app, so it always opens)
     @Published var friendsOpen = false
     @Published var sessionOpen = false
+    /// (build 39) "Copy from computer" is shown from the top of the app, so it stays open whatever the page under it does
+    @Published var wifiOpen = false
     func begin(_ tracks:[Song], at i:Int, from label:String, shuffle:Bool = false, position:Double = 0) {
         guard tracks.indices.contains(i) else { return }
         if hostControls() { return }
@@ -880,6 +882,20 @@ import MediaPlayer
         Together.shared.hostNow(flush:true) // (build 35)
     }
     let relay = PlaybackRelay()
+    /// (build 39) The host's copy belongs to the listening session. When the session ends (the host stops it, you
+    /// leave, it runs out), the song leaves this iPhone's player completely: it can't be played, shown or resumed.
+    func dropSessionCopy() {
+        let mine = { (id:String) in id.hasPrefix("tog:") }
+        recent = recent.filter { !mine($0.key) }; plays = plays.filter { !mine($0.key) }
+        guard current.map({ mine($0.id) }) == true || queue.contains(where:{ mine($0.id) }) else { return }
+        stopBlend()
+        audio.pause(); audio.removeAllItems(); items.removeAll()
+        playing = false; seconds = 0; duration = 0; index = 0; jump = 0; heard = 0; lastTime = 0; counted = false
+        current = nil; queue = []; original = []
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        UserDefaults.standard.removeObject(forKey:"brewSession")
+        publish()
+    }
     func pauseForHandoff() {
         stopBlend()
         audio.pause()

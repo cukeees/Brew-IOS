@@ -57,10 +57,10 @@ struct NowPlaying: View {
                                 // Tap the title for its album, the artist for the artist page.
                                 Button { open(albumOf(t) ?? artistOf(t)) } label: {
                                     SongTitle(song:t).font(.brew(22,"ExtraBold")).tracking(-0.22).contentTransition(.interpolate)
-                                }.buttonStyle(.plain).foregroundStyle(Color.cream)
+                                }.buttonStyle(BrewPress()).foregroundStyle(Color.cream)
                                 Button { open(artistOf(t)) } label: {
                                     Text(t.artist).font(.brew(16,"Regular")).foregroundStyle(.white.opacity(0.72))
-                                }.buttonStyle(.plain)
+                                }.buttonStyle(BrewPress())
                                 if let q = p.quality, q.id == t.id { QualityLine(quality:q).transition(.opacity) }
                             }.lineLimit(1)
                             Spacer()
@@ -72,7 +72,7 @@ struct NowPlaying: View {
                     footer
                 }.padding(.horizontal,22).padding(.bottom,8)
             }
-        }.buttonStyle(.plain).foregroundStyle(Color.cream)
+        }.buttonStyle(BrewPress()).foregroundStyle(Color.cream)
             .offset(y:reduce ? 0 : pull)
             // Feel the beat: a small knock from the phone on every kick drum while the player is open.
             .task(id:"\(p.current?.id ?? "")|\(p.playing)|\(p.beatReady)|\(feelBeat)") {
