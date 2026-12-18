@@ -157,6 +157,9 @@ struct MyMusicPanel:View {
                     VStack(alignment:.leading,spacing:3) {
                         Text("\(mine.count) \(mine.count == 1 ? "song" : "songs") on this iPhone")
                         Text(ByteCountFormatter.string(fromByteCount:mine.bytes,countStyle:.file)).font(.brew(13)).foregroundStyle(Color.latte)
+                        // (build 40) say where the music is: people asked where their songs went after copying them over
+                        Text("Kept inside Brew on this iPhone, as a copy. It counts toward Brew's size in iPhone Settings → General → iPhone Storage. It isn't shown in the Files app and isn't in iCloud backups; deleting Brew removes it, so keep your originals.")
+                            .font(.brew(12)).foregroundStyle(Color.latte).fixedSize(horizontal:false,vertical:true).padding(.top,2)
                     }
                     Spacer()
                     if mine.working { ProgressView().tint(Color.rose) }

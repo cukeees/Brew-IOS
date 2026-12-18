@@ -535,6 +535,9 @@ struct ProfileScreen:View {
     var hostName:String { members.first { $0.id == hostId }?.username ?? "" }
     /// (build 33) the copy is slow to load (bad Wi-Fi): live sound plays while the whole file is fetched, then the file takes over
     @Published var bridging = false
+    /// (build 40) how much of the host's copy is here, 0 to 1, while this iPhone waits for it; -1 when it isn't waiting
+    @Published var gettingPart = -1.0
+    private var wantFp = "", liveFallback = false
     private var bridge = Set<String>(), slowSince:Date?, reload = ""
     private var localCopy = [String:(url:URL,type:String)](), fetchFailed = [String:Date]()
     private var shareTries = [String:Int]()
@@ -637,7 +640,7 @@ struct ProfileScreen:View {
             let needing = !host && canLive && missing && !song.isEmpty
             if needing { if needSince == nil { needSince = Date() } } else { needSince = nil }
             asking = needing && live == nil && Date().timeIntervalSince(needSince ?? Date()) < 20
-            LiveSound.shared.sync(room:rid,live:live,want:!host && missing && !song.isEmpty && (!copy || bridging)) // (build 32) live sound only until the copy plays
+            LiveSound.shared.sync(room:rid,live:live,want:!host && missing && !song.isEmpty && (!copy || bridging) && gettingPart < 0 && (liveFallback || bridging)) // (build 32) live sound only until the copy plays
             let cur = (j["song"] as? [String:Any])?["fp"] as? String ?? ""
             if host { LiveHost.shared.sync(room:rid,canLive:(j["canLive"] as? Bool ?? false) && !otherDevice,need:(j["needLive"] as? Bool ?? false) && (files[cur] == nil || (j["wantLive"] as? Bool ?? false))) } // (build 27) friends hear this iPhone; (build 31) only while one needs it
         } catch let e as NSError where e.code == 409 && host {
@@ -662,12 +665,27 @@ struct ProfileScreen:View {
         prefetch(s["next"] as? [String:Any],p:p)
         // (build 32) no copy here: the host's shared copy (with its cover and lyrics), else silence until it's there
         var pick = mine.first
-        if pick == nil, !fp.isEmpty, let path = files[fp] ?? (localCopy[fp] != nil ? "" : nil) { // (build 33) or the file kept from earlier in this session
+        var waitingFor = ""
+        if pick == nil, !fp.isEmpty, files[fp] != nil || localCopy[fp] != nil { // (build 33) or the file kept from earlier in this session
             // (6.10) the sound doesn't wait for the cover and lyrics any more (it waited up to 2 seconds): they are
             // asked for at once and appear on the playing song when they arrive
             if xfp == fp { extras(fp,rid:rid,p:p) }
-            pick = tempSong(fp,s,path:path)
+            /* (build 40) The whole file first, then it plays. A copy used to start while it was still arriving: on
+               anything but a perfect connection it stuttered, fell behind the host and was thrown forward again.
+               Now the file is fetched completely (the session says how far it is), and then starts at the host's
+               place from this iPhone's own storage, where nothing can stall. The next song is fetched while this one
+               plays, so only the first song of a session, or a sudden change, has to wait. */
+            if localCopy[fp] == nil {
+                waitingFor = fp
+                if let path = files[fp], let u = URL(string:path,relativeTo:API.root)?.absoluteURL { fetchCopy(fp,u,p:p) }
+                if let cur = p.current?.id, cur.hasPrefix("tog:"), cur != "tog:" + fp, p.playing { p.drive { p.pauseForHandoff() } } // the song before must not go on
+            } else { pick = tempSong(fp,s,path:"") }
         }
+        if wantFp != waitingFor { wantFp = waitingFor; gettingPart = waitingFor.isEmpty ? -1 : 0 }
+        // (build 40) live sound is the fallback for a song no copy can be made of (too long, too big, the host's Brew
+        // can't read it): only when no copy has shown up 12 seconds after the song came, never while one is on its way
+        if pick == nil, !fp.isEmpty, mine.isEmpty { if firstSeen[fp] == nil { firstSeen[fp] = Date() } }
+        liveFallback = pick == nil && waitingFor.isEmpty && !fp.isEmpty && Date().timeIntervalSince(firstSeen[fp] ?? Date()) > 12
         copy = mine.isEmpty && pick != nil
         if key != lastKey { lastKey = key; missing = mine.isEmpty; if mine.isEmpty && p.playing && p.current?.id != pick?.id { p.drive { p.pauseForHandoff() } } }
         guard let song = pick else { return }
@@ -710,7 +728,8 @@ struct ProfileScreen:View {
         Task {
             defer { fetching.remove(fp) }
             var req = URLRequest(url:url); req.timeoutInterval = 25
-            guard let (tmp,res) = try? await URLSession.shared.download(for:req), (res as? HTTPURLResponse)?.statusCode == 200, id == rid else { fetchFailed[fp] = Date().addingTimeInterval(3); return }
+            let got = try? await Together.download(req) { part in Task { @MainActor [weak self] in if let self, self.wantFp == fp, part > self.gettingPart { self.gettingPart = part } } }
+            guard let (tmp,res) = got, (res as? HTTPURLResponse)?.statusCode == 200, id == rid else { if let got { try? FileManager.default.removeItem(at:got.0) }; fetchFailed[fp] = Date().addingTimeInterval(3); return }
             let type = (res as? HTTPURLResponse)?.value(forHTTPHeaderField:"Content-Type")?.split(separator:";").first.map(String.init) ?? "audio/mpeg"
             let ext = ["audio/mpeg":"mp3","audio/mp4":"m4a","audio/x-m4a":"m4a","audio/aac":"aac","audio/flac":"flac","audio/x-flac":"flac","audio/wav":"wav","audio/x-wav":"wav","audio/wave":"wav","audio/ogg":"ogg"][type] ?? "audio"
             let dest = Together.tempDir.appendingPathComponent(String(fp.dropFirst(2)) + "." + ext)
@@ -721,6 +740,22 @@ struct ProfileScreen:View {
             if bridge.contains(fp) { // the file takes over from live sound
                 bridge.remove(fp); TempSongs.audio[sid] = dest; TempSongs.mime[sid] = type; reload = fp; poke()
             } else if p.current?.id != sid { TempSongs.audio[sid] = dest; TempSongs.mime[sid] = type } // not while it streams already
+            if wantFp == fp { poke() } // (build 40) it was being waited for: start it now, not at the next check
+        }
+    }
+    /// (build 40) Fetches a file and says how far it is. The file is moved aside before the system removes it.
+    private final class Hold:@unchecked Sendable { var watch:NSKeyValueObservation? }
+    nonisolated private static func download(_ req:URLRequest,progress:@escaping @Sendable (Double) -> Void) async throws -> (URL,URLResponse) {
+        try await withCheckedThrowingContinuation { (cont:CheckedContinuation<(URL,URLResponse),Error>) in
+            let hold = Hold()
+            let task = URLSession.shared.downloadTask(with:req) { tmp,res,err in
+                hold.watch = nil
+                guard let tmp, let res else { cont.resume(throwing:err ?? URLError(.badServerResponse)); return }
+                let keep = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                do { try FileManager.default.moveItem(at:tmp,to:keep); cont.resume(returning:(keep,res)) } catch { cont.resume(throwing:error) }
+            }
+            hold.watch = task.progress.observe(\.fractionCompleted) { p,_ in progress(p.fractionCompleted) }
+            task.resume()
         }
     }
     /// The host's cover and lyrics for the shared copy (the same ones the computer's session box shows).
@@ -838,7 +873,7 @@ struct ProfileScreen:View {
     private func endCopies() {
         xSent = ""
         copy = false; files = [:]; extraFor = ""; sharing.removeAll(); shareFailed.removeAll(); shareTries.removeAll()
-        bridge.removeAll(); bridging = false; slowSince = nil; reload = ""; localCopy.removeAll(); fetchFailed.removeAll(); members = []; hostId = 0
+        bridge.removeAll(); bridging = false; slowSince = nil; reload = ""; wantFp = ""; gettingPart = -1; liveFallback = false; localCopy.removeAll(); fetchFailed.removeAll(); members = []; hostId = 0
         player?.dropSessionCopy() // (build 39) the host's song is gone from the player, not only paused
         extrasDone.removeAll(); firstSeen.removeAll(); nudgedAt = .distantPast; lag = 0.1; mineCount = -1
         TempSongs.clear()

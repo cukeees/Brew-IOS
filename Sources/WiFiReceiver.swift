@@ -430,6 +430,9 @@ struct WiFiReceiveSheet: View {
                     if !wifi.current.isEmpty || wifi.received > 0 {
                         VStack(alignment:.leading,spacing:4) {
                             Text(wifi.summary).font(.brew(15,"Bold"))
+                            // (build 40) where they went
+                            Text("They are now in Brew on this iPhone: Home and Search show them, and Settings shows how much space your music takes. Your originals stay on the computer.")
+                                .font(.brew(13)).foregroundStyle(Color.latte).fixedSize(horizontal:false,vertical:true)
                             if !wifi.current.isEmpty { Text("Last: " + wifi.current).font(.brew(13)).foregroundStyle(Color.latte).lineLimit(1) }
                         }
                     }
