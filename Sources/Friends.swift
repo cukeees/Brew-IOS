@@ -406,17 +406,37 @@ struct ProfileScreen:View {
     func leave() {
         if let rid = id { Task { _ = try? await API.call("/api/together/\(rid)/leave",[:]) } }
         timer?.invalidate(); timer = nil; id = nil; song = ""; missing = false; hostLive = false; otherDevice = false
-        clearChat()
+        clearChat(); endCopies()
         LiveSound.shared.stop(); LiveHost.shared.stop(tell:false) // the session ends anyway
     }
+    /// (build 32) the session changed (word from cukees.com over the open connection): look now, not at the next check
+    func poke() { Task { await tick() } }
+    private var ticking = false, tickAgain = false
     private func tick() async {
+        if ticking { tickAgain = true; return }
+        ticking = true
+        await tick1()
+        ticking = false
+        if tickAgain { tickAgain = false; await tick() }
+    }
+    /// (build 32) the host's shared copy of the song that plays, when this phone doesn't have it
+    @Published var copy = false
+    private var files = [String:String]()
+    private var fetching = Set<String>()
+    private var sharing = Set<String>(), shareFailed = [String:Date]()
+    private var extraFor = ""
+    private var extrasDone = Set<String>(), firstSeen = [String:Date]()
+    private func tick1() async {
         guard let rid = id, let p = player else { return }
         do {
             let data:Data
             if host && otherDevice { data = try await API.call("/api/together/\(rid)") }
             else if host {
                 var s:[String:Any]? = nil
-                if let cur = p.current { s = ["title":cur.title,"artist":cur.artist,"dur":p.duration,"pos":p.seconds,"playing":p.playing] }
+                if let cur = p.current {
+                    s = ["title":cur.title,"artist":cur.artist,"dur":p.duration,"pos":p.seconds,"playing":p.playing]
+                    if p.queue.indices.contains(p.index + 1) { let nx = p.queue[p.index + 1]; s?["next"] = ["title":nx.title,"artist":nx.artist] } // (build 32) friends fetch it early
+                }
                 let old = sent
                 let expect = (old?["pos"] as? Double ?? 0) + ((old?["playing"] as? Bool ?? false) ? Date().timeIntervalSince(sentAt) : 0)
                 let changed = (old == nil) != (s == nil) || (s?["title"] as? String) != (old?["title"] as? String) || (s?["playing"] as? Bool) != (old?["playing"] as? Bool) || abs((s?["pos"] as? Double ?? 0) - expect) > 2.5
@@ -424,15 +444,17 @@ struct ProfileScreen:View {
                     let t = take; take = false
                     data = try await API.call("/api/together/\(rid)",["song":value,"n":n,"dev":Together.device,"take":t]); sent = s; sentAt = Date() } // n only goes up: a late message can't bring an old song back
                 else { data = try await API.call("/api/together/\(rid)") }
-            } else { data = try await API.call("/api/together/\(rid)" + (canLive && missing && !song.isEmpty ? "?need=1" : "")) }
+            } else { data = try await API.call("/api/together/\(rid)" + (missing && !song.isEmpty ? "?need=1" : "")) } // "I don't have this song": the host shares a copy
             guard let j = try JSONSerialization.jsonObject(with:data) as? [String:Any] else { return }
             canLive = j["canLive"] as? Bool ?? false
+            files = (j["files"] as? [String:String]) ?? [:]
             alone = host && (j["alone"] as? Bool ?? false)
             if let ends = (j["endsAt"] as? NSNumber)?.doubleValue, let now = (j["now"] as? NSNumber)?.doubleValue, ends - now < 10 * 60e3 { endsInMin = max(1,Int(((ends - now) / 60e3).rounded())) } else { endsInMin = 0 }
             if let s = j["song"] as? [String:Any], let t = s["title"] as? String, let a = s["artist"] as? String {
                 song = "\(t) — \(a)"
-                if !host { follow(p,s,t,a,now:j["now"] as? Double ?? Date().timeIntervalSince1970 * 1000) }
-            } else { song = ""; missing = false }
+                if !host { follow(p,s,t,a,now:j["now"] as? Double ?? Date().timeIntervalSince1970 * 1000,rid:rid,xfp:j["xfp"] as? String) }
+                else if (j["needLive"] as? Bool ?? false) && !otherDevice { shareCopies(p,s,rid:rid) }
+            } else { song = ""; missing = false; copy = false }
             // (build 26) live sound: without the song on this phone, hear the host's sound instead of silence
             guard id == rid else { return }
             if let me = (j["me"] as? NSNumber)?.intValue { myId = me }
@@ -442,8 +464,9 @@ struct ProfileScreen:View {
             let needing = !host && canLive && missing && !song.isEmpty
             if needing { if needSince == nil { needSince = Date() } } else { needSince = nil }
             asking = needing && live == nil && Date().timeIntervalSince(needSince ?? Date()) < 20
-            LiveSound.shared.sync(room:rid,live:live,want:!host && missing && !song.isEmpty)
-            if host { LiveHost.shared.sync(room:rid,canLive:(j["canLive"] as? Bool ?? false) && !otherDevice,need:j["needLive"] as? Bool ?? false) } // (build 27) friends hear this iPhone; (build 31) only while one needs it
+            LiveSound.shared.sync(room:rid,live:live,want:!host && missing && !song.isEmpty && !copy) // (build 32) live sound only until the copy plays
+            let cur = (j["song"] as? [String:Any])?["fp"] as? String ?? ""
+            if host { LiveHost.shared.sync(room:rid,canLive:(j["canLive"] as? Bool ?? false) && !otherDevice,need:(j["needLive"] as? Bool ?? false) && files[cur] == nil) } // (build 27) friends hear this iPhone; (build 31) only while one needs it
         } catch let e as NSError where e.code == 409 && host {
             if !otherDevice { otherDevice = true; LiveHost.shared.stop(tell:false) } // another of my devices hosts: just look
         } catch {
@@ -452,19 +475,122 @@ struct ProfileScreen:View {
                 let said = error.localizedDescription
                 endedNote = said.contains("4 hours") || said.contains("15 minutes") ? said : ""
                 timer?.invalidate(); timer = nil; id = nil; song = ""; missing = false; hostLive = false; alone = false; endsInMin = 0; clearChat(); LiveSound.shared.stop(); LiveHost.shared.stop(tell:false)
+                endCopies()
             }
         }
     }
-    private func follow(_ p:Player,_ s:[String:Any],_ title:String,_ artist:String,now:Double) {
+    private func follow(_ p:Player,_ s:[String:Any],_ title:String,_ artist:String,now:Double,rid:String,xfp:String?) {
         let key = nk(title) + "|" + nk(artist)
         let mine = p.songs.filter { nk($0.title) + "|" + nk($0.artist) == key }
         let playing = s["playing"] as? Bool ?? false
         let at = s["at"] as? Double ?? now, pos = s["pos"] as? Double ?? 0
         let want = pos + (playing ? max(0,(now - at) / 1000) + 0.25 : 0)
-        if key != lastKey { lastKey = key; missing = mine.isEmpty; if mine.isEmpty && p.playing { p.toggle() } }
-        guard let song = mine.first else { return }
-        if p.current?.id != song.id { p.begin([song],at:0,from:"Listening together",position:want); return }
-        if abs(p.seconds - want) > 2 { p.seek(want) }
-        if playing != p.playing { p.toggle() }
+        let fp = s["fp"] as? String ?? ""
+        prefetch(s["next"] as? [String:Any],p:p)
+        // (build 32) no copy here: the host's shared copy (with its cover and lyrics), else silence until it's there
+        var pick = mine.first
+        var waitExtras = false
+        if pick == nil, !fp.isEmpty, let path = files[fp] {
+            // the cover and lyrics come first (at most 2 seconds), so the song starts with them
+            if firstSeen[fp] == nil { firstSeen[fp] = Date() }
+            if xfp == fp { extras(fp,rid:rid,p:p) }
+            waitExtras = !extrasDone.contains(fp) && Date().timeIntervalSince(firstSeen[fp]!) < 2
+            pick = tempSong(fp,s,path:path)
+        }
+        copy = mine.isEmpty && pick != nil
+        if key != lastKey { lastKey = key; missing = mine.isEmpty; if mine.isEmpty && p.playing && p.current?.id != pick?.id { p.drive { p.pauseForHandoff() } } }
+        guard let song = pick, !(waitExtras && p.current?.id != song.id) else { return }
+        if p.current?.id != song.id { p.drive { p.begin([song],at:0,from:"Listening together",position:want) }; return }
+        if abs(p.seconds - want) > 1.2 { p.drive { p.seek(want) } }
+        if playing != p.playing { p.drive { p.toggle() } }
+    }
+    private static let tempDir:URL = {
+        let u = FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("Listening together",isDirectory:true)
+        try? FileManager.default.createDirectory(at:u,withIntermediateDirectories:true)
+        return u
+    }()
+    /// A song that plays for a moment: the host's copy. Its sound is the file fetched early, or the signed link.
+    private func tempSong(_ fp:String,_ s:[String:Any],path:String) -> Song {
+        let sid = "tog:" + fp, hex = String(fp.dropFirst(2))
+        if TempSongs.audio[sid] == nil, let u = URL(string:path,relativeTo:API.root)?.absoluteURL { TempSongs.audio[sid] = u }
+        let meta = Song.Meta(title:s["title"] as? String,artist:s["artist"] as? String,album:(s["album"] as? String).flatMap { $0.isEmpty ? nil : $0 },lyricsOffset:nil)
+        return Song(id:sid,akey:"",cover:TempSongs.art["tog_" + hex] != nil ? "tog_" + hex : nil,m:meta,addedAt:nil,updated:nil,video:nil,hasLyrics:TempSongs.lyrics[sid] != nil)
+    }
+    /// The next song's copy, fetched whole while this one plays, so it starts at once.
+    private func prefetch(_ next:[String:Any]?,p:Player) {
+        guard let next, let fp = next["fp"] as? String, let path = files[fp], !fetching.contains(fp), TempSongs.audio["tog:" + fp]?.isFileURL != true,
+              let url = URL(string:path,relativeTo:API.root)?.absoluteURL else { return }
+        let key = nk(next["title"] as? String ?? "") + "|" + nk(next["artist"] as? String ?? "")
+        if p.songs.contains(where:{ nk($0.title) + "|" + nk($0.artist) == key }) { return } // I have that one myself
+        fetching.insert(fp)
+        Task {
+            defer { fetching.remove(fp) }
+            guard let (tmp,res) = try? await URLSession.shared.download(from:url), (res as? HTTPURLResponse)?.statusCode == 200 else { return }
+            let type = (res as? HTTPURLResponse)?.value(forHTTPHeaderField:"Content-Type")?.split(separator:";").first.map(String.init) ?? "audio/mpeg"
+            let ext = ["audio/mpeg":"mp3","audio/mp4":"m4a","audio/x-m4a":"m4a","audio/aac":"aac","audio/flac":"flac","audio/x-flac":"flac","audio/wav":"wav","audio/x-wav":"wav","audio/wave":"wav","audio/ogg":"ogg"][type] ?? "audio"
+            let dest = Together.tempDir.appendingPathComponent(String(fp.dropFirst(2)) + "." + ext)
+            try? FileManager.default.removeItem(at:dest)
+            guard (try? FileManager.default.moveItem(at:tmp,to:dest)) != nil else { return }
+            let sid = "tog:" + fp
+            if p.current?.id != sid { TempSongs.audio[sid] = dest; TempSongs.mime[sid] = type } // not while it streams already
+        }
+    }
+    /// The host's cover and lyrics for the shared copy (the same ones the computer's session box shows).
+    private func extras(_ fp:String,rid:String,p:Player) {
+        guard extraFor != fp else { return }
+        extraFor = fp
+        Task {
+            defer { extrasDone.insert(fp); poke() }
+            guard let d = try? await API.call("/api/together/\(rid)/extra"), let j = try? JSONSerialization.jsonObject(with:d) as? [String:Any], j["fp"] as? String == fp else { extraFor = ""; return }
+            let hex = String(fp.dropFirst(2)), sid = "tog:" + fp
+            if let c = j["cover"] as? String, let comma = c.firstIndex(of:","), let img = Data(base64Encoded:String(c[c.index(after:comma)...])) {
+                let f = Together.tempDir.appendingPathComponent(hex + ".jpg")
+                if (try? img.write(to:f)) != nil { TempSongs.art["tog_" + hex] = f }
+            }
+            if let ly = j["lyrics"] as? [String:Any], let lines = ly["lines"] as? [[String:Any]] {
+                let model:[[String:Any]] = lines.map { l in
+                    var line:[String:Any] = ["text":l["x"] as? String ?? ""]
+                    if let t = l["t"] as? Double { line["start"] = t }
+                    if let w = l["w"] as? [[Any]] { line["words"] = w.compactMap { a in
+                        guard a.count >= 3, let st = (a[0] as? NSNumber)?.doubleValue, let en = (a[1] as? NSNumber)?.doubleValue else { return nil }
+                        return ["text":a[2] as? String ?? "","start":st,"end":en,"space":true] as [String:Any] } }
+                    return line
+                }
+                TempSongs.lyrics[sid] = try? JSONSerialization.data(withJSONObject:["model":["synced":ly["synced"] as? Bool ?? false,"lines":model]])
+            }
+            // show them on the song that plays now
+            if let cur = p.current, cur.id == sid {
+                let fresh = Song(id:sid,akey:"",cover:TempSongs.art["tog_" + hex] != nil ? "tog_" + hex : nil,m:cur.m,addedAt:nil,updated:nil,video:nil,hasLyrics:TempSongs.lyrics[sid] != nil)
+                if p.queue.indices.contains(p.index) && p.queue[p.index].id == sid { p.queue[p.index] = fresh }
+                p.current = fresh
+            }
+        }
+    }
+    /// (build 32) hosting from this iPhone: upload the song that plays (and the next one) for friends without it.
+    private func shareCopies(_ p:Player,_ s:[String:Any],rid:String) {
+        let jobs:[(String?,Song?)] = [(s["fp"] as? String,p.current),(((s["next"] as? [String:Any])?["fp"]) as? String,p.queue.indices.contains(p.index + 1) ? p.queue[p.index + 1] : nil)]
+        for (fp,song) in jobs {
+            guard let fp, let song, files[fp] == nil, !sharing.contains(fp), Date() > (shareFailed[fp] ?? .distantPast) else { continue }
+            let local = MyMusic.shared.file(song.id) ?? Downloads.shared.file(song.id)?.url
+            guard let local, let size = (try? FileManager.default.attributesOfItem(atPath:local.path))?[.size] as? Int, size > 0, size < 95 * 1024 * 1024 else { shareFailed[fp] = Date().addingTimeInterval(300); continue } // not on this phone: live sound plays instead
+            sharing.insert(fp)
+            let ext = local.pathExtension.lowercased()
+            let type = ["mp3":"audio/mpeg","m4a":"audio/mp4","aac":"audio/aac","flac":"audio/flac","wav":"audio/wav","aif":"audio/aiff","aiff":"audio/aiff","caf":"audio/x-caf","mp4":"audio/mp4","alac":"audio/mp4"][ext] ?? "audio/mpeg"
+            var req = URLRequest(url:URL(string:"/api/together/\(rid)/file?fp=" + (fp.addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? fp),relativeTo:API.root)!.absoluteURL)
+            req.httpMethod = "PUT"; req.setValue("1",forHTTPHeaderField:"X-Brew"); req.setValue(type,forHTTPHeaderField:"Content-Type")
+            Task {
+                defer { sharing.remove(fp) }
+                let ok = ((try? await URLSession.shared.upload(for:req,fromFile:local))?.1 as? HTTPURLResponse)?.statusCode == 200
+                if !ok { shareFailed[fp] = Date().addingTimeInterval(300) }
+            }
+        }
+    }
+    private func endCopies() {
+        copy = false; files = [:]; extraFor = ""; sharing.removeAll(); shareFailed.removeAll()
+        if let p = player, p.current?.id.hasPrefix("tog:") == true { p.pauseForHandoff() }
+        extrasDone.removeAll(); firstSeen.removeAll()
+        TempSongs.clear()
+        try? FileManager.default.removeItem(at:Together.tempDir)
+        try? FileManager.default.createDirectory(at:Together.tempDir,withIntermediateDirectories:true)
     }
 }

@@ -18,7 +18,7 @@ final class LiveRing {
     private var data:[Int16]
     private var read = 0, count = 0          // in samples (two per frame)
     private var lock = os_unfair_lock()
-    init(seconds:Double = 2) { data = [Int16](repeating:0,count:Int(48000 * seconds) * 2) }
+    init(seconds:Double = 6) { data = [Int16](repeating:0,count:Int(48000 * seconds) * 2) }
     func write(_ p:UnsafePointer<Int16>,frames:Int) {
         os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
         let n = frames * 2, cap = data.count
@@ -154,8 +154,9 @@ final class BrewAudioDevice:NSObject,RTCAudioDevice {
         let due = Int64((DispatchTime.now().uptimeNanoseconds - recStart) / 10_000_000) + 1
         var n = 0
         while recSent < due && n < 20 {
-            // keep the wait small: at most 150 ms of music waits to be sent
-            if outgoing.frames > 7200 { outgoing.trim(to:2400) }
+            // (build 32) iOS hands a song's sound to the tap in bursts, ahead of time. Dropping everything above 150 ms
+            // (as before) threw whole chunks away: the sound jumped (sped up, choppy). Now up to 4 s may wait.
+            if outgoing.frames > 192000 { outgoing.trim(to:48000) }
             outgoing.read(into:recChunk,frames:480)
             var flags = AudioUnitRenderActionFlags()
             var stamp = AudioTimeStamp()

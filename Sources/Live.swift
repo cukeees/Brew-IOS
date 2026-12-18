@@ -49,6 +49,7 @@ extension Player {
                         while !Task.isCancelled {
                             let event = try await socket.receive()
                             if case .string("playback") = event { await relay.refresh(self) }
+                            else if case .string("together") = event { Together.shared.poke() } // (build 32) a song change in the session: follow at once
                             else { break }
                         }
                         try await Task.sleep(for:.milliseconds(250))

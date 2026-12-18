@@ -164,6 +164,15 @@ struct Library: Decodable {
     let playlists: [Mix]
     let state: [Status]
 }
+/// (build 32) Songs that aren't in your library but play for a moment: the host's shared copy when you listen together
+/// without having the song. id "tog:<fp>"; cover key "tog_<hex>". Kept in memory (and the Caches folder) only.
+enum TempSongs {
+    static var audio = [String:URL]()     // song id → local file (fetched early) or signed link on cukees.com
+    static var mime = [String:String]()   // song id → type of a local file without a known extension
+    static var art = [String:URL]()       // cover key → picture file
+    static var lyrics = [String:Data]()   // song id → lyrics in the same form /api/lyrics answers
+    static func clear() { audio.removeAll(); mime.removeAll(); art.removeAll(); lyrics.removeAll() }
+}
 struct Lyrics: Decodable {
     struct Word: Decodable { let text: String; let start: Double?; let space: Bool?; var end: Double? = nil }
     struct Line: Decodable {

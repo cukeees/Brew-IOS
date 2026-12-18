@@ -497,7 +497,7 @@ struct LyricView: View {
                 }
                 // Downloaded lyrics when there's no internet.
                 let data:Data
-                if let mine = MyMusic.lyrics(song.id) { data = mine }
+                if let mine = TempSongs.lyrics[song.id] ?? MyMusic.lyrics(song.id) { data = mine }
                 else { do { data = try await API.call(API.lyricsPath(song.id)) }
                 catch {
                     guard let local = Downloads.localLyrics(song.id) else { throw error }

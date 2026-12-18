@@ -30,6 +30,7 @@ import SwiftUI
         return url
     }()
     nonisolated static func coverURL(_ key:String,large:Bool) -> URL? {
+        if key.hasPrefix("tog_") { return BrewFiles.coverURL(key,large:large) } // (build 32) a shared copy's cover
         if key.hasPrefix("l_") { return BrewFiles.coverURL(key,large:large) ?? (large ? BrewFiles.coverURL(key,large:false) : nil) }   // your own files' covers
         let url = folder.appendingPathComponent("covers/" + safe(key) + (large ? ".jpg" : ".t.jpg"))
         return FileManager.default.fileExists(atPath:url.path) ? url : nil

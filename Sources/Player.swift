@@ -456,8 +456,21 @@ import MediaPlayer
             if on { celebration += 1; sound("pop"); likes.insert(id); likedAt[id] = Date().timeIntervalSince1970 * 1000 } else { likes.remove(id) }
         } catch { message = error.localizedDescription }
     }
+    /// (build 32) While you listen to someone else's session, the host picks, pauses and skips. Brew itself still can
+    /// (`driven`), when it follows the host.
+    var driven = false
+    func hostControls() -> Bool {
+        if driven { return false }
+        let t = Together.shared
+        guard t.id != nil && !t.host else { return false }
+        notice = "The host controls the music while you listen together."
+        Haptics.tap(0.4)
+        return true
+    }
+    func drive(_ work:() -> Void) { driven = true; work(); driven = false }
     func begin(_ tracks:[Song], at i:Int, from label:String, shuffle:Bool = false, position:Double = 0) {
         guard tracks.indices.contains(i) else { return }
+        if hostControls() { return }
         source = label
         shuffled = shuffle
         original = tracks
@@ -558,7 +571,12 @@ import MediaPlayer
                 url = API.root.appendingPathComponent("m/" + queue[i].akey)
             }
             let asset:AVURLAsset
-            if !preview, let mine = MyMusic.shared.file(queue[i].id) {
+            if let temp = TempSongs.audio[queue[i].id] {
+                // (build 32) the host's shared copy: fetched early (a file here) or streamed from cukees.com (signed link)
+                var options = [String:Any]()
+                if let mime = TempSongs.mime[queue[i].id] { options[AVURLAssetOverrideMIMETypeKey] = mime }
+                asset = AVURLAsset(url:temp,options:options)
+            } else if !preview, let mine = MyMusic.shared.file(queue[i].id) {
                 // Your own music file on this iPhone.
                 asset = AVURLAsset(url:mine)
             } else if !preview, let local = Downloads.shared.file(queue[i].id) {
@@ -777,7 +795,7 @@ import MediaPlayer
         guard !preview, song.hasLyrics == true else { return }
         let id = song.id
         liveFetch = Task { [weak self] in
-            var fetched = MyMusic.isLocal(id) ? MyMusic.lyrics(id) : try? await API.call(API.lyricsPath(id))
+            var fetched = TempSongs.lyrics[id] ?? (MyMusic.isLocal(id) ? MyMusic.lyrics(id) : try? await API.call(API.lyricsPath(id)))
             if fetched == nil { fetched = Downloads.localLyrics(id) }
             guard let data = fetched,
                   let model = (try? JSONDecoder().decode(Lyrics.self,from:data))?.model,
@@ -826,6 +844,7 @@ import MediaPlayer
         BrewSocial.shared.observe(self,heard:nil)
     }
     func seek(_ time:Double) {
+        if hostControls() { return }
         stopBlend()
         guard time.isFinite else { return }
         let target = max(0, duration > 0 ? min(time, duration) : time)
@@ -848,12 +867,14 @@ import MediaPlayer
         publish()
     }
     func toggle() {
+        if hostControls() { return }
         stopBlend()
         if audio.currentItem == nil { startFromSaved() }
         else if audio.rate > 0 { audio.pause() } else { BrewSounds.shared.stop(); audio.play() }
         playing = audio.rate > 0; publish()
     }
     func next() {
+        if hostControls() { return }
         Haptics.tap(0.6)
         stopBlend()
         if index+1 < queue.count {
@@ -862,6 +883,7 @@ import MediaPlayer
         } else if repeatMode == 2 { start(queue,at:0) }
     }
     func previous() {
+        if hostControls() { return }
         Haptics.tap(0.6)
         stopBlend()
         if seconds > 3 || index == 0 { seek(0) }
