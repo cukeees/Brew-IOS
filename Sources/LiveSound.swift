@@ -30,11 +30,11 @@ enum LiveRTC {
     static let music = RTCMediaConstraints(mandatoryConstraints:[
         "googEchoCancellation":"false","googAutoGainControl":"false","googNoiseSuppression":"false",
         "googHighpassFilter":"false","googTypingNoiseDetection":"false","googAudioMirroring":"false"],optionalConstraints:nil)
-    /// Stereo and 160 kbit/s for Opus (the same change the website makes to the connection text).
+    /// Stereo and 256 kbit/s for Opus (the same change the website makes to the connection text).
     static func hifi(_ sdp:String) -> String {
         sdp.components(separatedBy:"\r\n").map { line in
             guard line.hasPrefix("a=fmtp:"), line.contains("useinbandfec=1"), !line.contains("stereo=") else { return line }
-            return line + ";stereo=1;sprop-stereo=1;maxaveragebitrate=160000"
+            return line + ";stereo=1;sprop-stereo=1;maxaveragebitrate=256000;usedtx=0;cbr=0"
         }.joined(separator:"\r\n")
     }
     static func setRemote(_ pc:RTCPeerConnection,_ type:RTCSdpType,_ sdp:String) async throws {
