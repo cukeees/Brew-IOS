@@ -10,7 +10,7 @@ extension Player {
     // Apple asks apps with sign-up to let people delete their account from inside the app.
     func deleteAccount(password:String) async throws {
         _ = try await API.call("/api/me",["password":password],method:"DELETE")
-        if own { MyMusic.shared.removeAll() }
+        if own { MyMusic.shared.removeAll(); Downloads.shared.removeCloud() }
         reset()
     }
     func removeOwn(_ ids:Set<String>) {
@@ -36,6 +36,7 @@ struct AccountSettings:View {
                         }
                     }
                     Link("Privacy policy",destination:API.root.appendingPathComponent("privacy"))
+                    Link("Help & support",destination:API.root.appendingPathComponent("support"))
                     Button { sheet = .password } label: { Label("Change password",systemImage:"key") }
                     Button(role:.destructive) { sheet = .delete } label: { Label("Delete account",systemImage:"person.crop.circle.badge.xmark") }
                     Text("Your username can only be changed by cookie.").font(.brew(13)).foregroundStyle(Color.latte)
@@ -105,6 +106,7 @@ private struct DeleteAccountSheet:View {
                 Section {
                     Text("This closes your Brew account for good: your username, likes, plays, playlists and synced lyrics are deleted from cukees.com.")
                     if p.own { Text("The music Brew copied onto this iPhone is removed too. The originals in the Files app are not touched.") }
+                    if p.hasCloud { Text("The songs in your cloud are deleted as well, and a running subscription is cancelled.") }
                     SecureField("Your password",text:$password).textContentType(.password)
                 }
                 if let problem { Text(problem).foregroundStyle(Color.rose) }
@@ -138,6 +140,7 @@ struct MyMusicPanel:View {
     var big = false
     @State private var picking = false
     @State private var confirm = false
+    @State private var wifi = false
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
             if big {
@@ -164,6 +167,13 @@ struct MyMusicPanel:View {
                     Label("Add from Files",systemImage:"folder.badge.plus").font(.brew(16,"ExtraBold")).frame(maxWidth:.infinity).padding(.vertical,12)
                         .background(Color.rose,in:Capsule()).foregroundStyle(Color.roast)
                 }.disabled(mine.working)
+                // (6.3) like foobar2000: the computer sends straight to this iPhone over Wi-Fi
+                Button { wifi = true } label: {
+                    Label("Copy from computer over Wi-Fi",systemImage:"wifi").font(.brew(16,"ExtraBold")).frame(maxWidth:.infinity).padding(.vertical,12)
+                        .overlay(Capsule().stroke(Color.rose,lineWidth:2)).foregroundStyle(Color.rose)
+                }
+                Text("With a cable: Apple Devices (Windows) or Finder (Mac) → your iPhone → Files → Brew. Or drop music into Files → On My iPhone → Brew. Brew adds it the next time it opens.")
+                    .font(.brew(13)).foregroundStyle(Color.latte)
                 HStack {
                     Image(systemName:mine.problem == nil ? "checkmark.icloud" : "exclamationmark.icloud").foregroundStyle(mine.problem == nil ? Color.latte : Color.rose)
                     Text(syncText).font(.brew(13)).foregroundStyle(Color.latte)
@@ -171,7 +181,7 @@ struct MyMusicPanel:View {
                     Button("Sync now") { Task { if await mine.sync(force:true) { p.applyOwn() }; p.note(mine.problem ?? "Synced") } }
                         .font(.brew(14,"Bold")).disabled(mine.working)
                 }
-                Text("Your files stay on your devices; Brew never uploads them. Likes, plays, playlists and lyric files sync with your account, so the same song on your PC and here shares them. To have a song on both, add the file on both.")
+                Text("Your files stay on your devices; Brew never uploads them to the internet. Likes, plays, playlists and lyric files sync with your account, so the same song on your PC and here shares them. To have a song on both, add the file on both.")
                     .font(.brew(13)).foregroundStyle(Color.latte)
                 if !big && mine.count > 0 {
                     Button("Remove all music from this iPhone",role:.destructive) { confirm = true }
@@ -181,6 +191,7 @@ struct MyMusicPanel:View {
                 }
             }.padding().background(Color.mocha,in:RoundedRectangle(cornerRadius:16))
         }
+        .sheet(isPresented:$wifi) { WiFiReceiveSheet().environmentObject(p) }
         .fileImporter(isPresented:$picking,allowedContentTypes:MyMusic.pickerTypes,allowsMultipleSelection:true) { result in
             guard case .success(let urls) = result, !urls.isEmpty else { return }
             Task {

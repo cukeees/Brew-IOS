@@ -65,7 +65,7 @@ import SwiftUI
     var active:Bool { working != nil || !waiting.isEmpty }
 
     func download(_ songs:[Song]) {
-        let fresh = songs.filter { !has($0.id) && !busy($0.id) }
+        let fresh = songs.filter { !has($0.id) && !busy($0.id) && !BrewFiles.isLocal($0.id) }   // your own files are on the iPhone already
         guard !fresh.isEmpty else { return }
         pending.append(contentsOf:fresh)
         waiting.append(contentsOf:fresh.map(\.id))
@@ -90,6 +90,27 @@ import SwiftUI
         }
         save()
     }
+    // (6.9) by id: for cloud songs that left the cloud, and when an account with cloud songs signs out
+    func remove(ids:[String]) {
+        var changed = false
+        for id in ids {
+            pending.removeAll { $0.id == id }
+            waiting.removeAll { $0 == id }
+            guard let e = entries.removeValue(forKey:id) else { continue }
+            changed = true
+            try? FileManager.default.removeItem(at:Downloads.folder.appendingPathComponent(e.file))
+            for extra in [".lyrics.json",".bass.json"] {
+                try? FileManager.default.removeItem(at:Downloads.folder.appendingPathComponent(Downloads.safe(id) + extra))
+            }
+            let key = "p-" + String(id.dropFirst())
+            for large in [true,false] where BrewFiles.isCloud(id) {
+                try? FileManager.default.removeItem(at:Downloads.folder.appendingPathComponent("covers/" + Downloads.safe(key) + (large ? ".jpg" : ".t.jpg")))
+            }
+        }
+        if changed { save() }
+    }
+    func removeCloud() { remove(ids:entries.keys.filter { BrewFiles.isCloud($0) }) }
+    var cloudIDs:[String] { entries.keys.filter { BrewFiles.isCloud($0) } }
     func removeAll() {
         cancelAll()
         let keep = ["library.json"]
@@ -129,10 +150,10 @@ import SwiftUI
         try FileManager.default.moveItem(at:temp,to:target)
         let size = (try? FileManager.default.attributesOfItem(atPath:target.path)[.size] as? NSNumber)?.int64Value ?? 0
         // The extras are best effort: the song still plays without them.
-        if song.hasLyrics == true, let lyrics = try? await API.call("/api/lyrics/" + song.id) {
+        if song.hasLyrics == true, let lyrics = try? await API.call(API.lyricsPath(song.id)) {
             try? lyrics.write(to:Downloads.folder.appendingPathComponent(Downloads.safe(song.id) + ".lyrics.json"))
         }
-        if let bass = try? await API.call("/api/bass/" + song.id) {
+        if !BrewFiles.isCloud(song.id), let bass = try? await API.call("/api/bass/" + song.id) {
             try? bass.write(to:Downloads.folder.appendingPathComponent(Downloads.safe(song.id) + ".bass.json"))
         }
         if let key = song.cover {
@@ -168,10 +189,11 @@ struct DownloadButton:View {
     @ObservedObject private var dl = Downloads.shared
     @State private var confirm = false
     var body:some View {
+        let tracks = self.tracks.filter { !BrewFiles.isLocal($0.id) }   // (6.9) a mixed album: only its cloud songs download
         let saved = tracks.filter { dl.has($0.id) }.count
         let busy = tracks.contains { dl.busy($0.id) }
         let all = !tracks.isEmpty && saved == tracks.count
-        Button {
+        if !tracks.isEmpty { Button {
             if all { confirm = true }
             else if busy { dl.cancelAll() }
             else { dl.download(tracks); Haptics.tap() }
@@ -193,7 +215,7 @@ struct DownloadButton:View {
         .accessibilityLabel(all ? "Remove downloads" : busy ? "Stop downloading" : "Download")
         .confirmationDialog("Remove these downloads from your iPhone?",isPresented:$confirm,titleVisibility:.visible) {
             Button("Remove downloads",role:.destructive) { dl.remove(tracks) }
-        }
+        } }
     }
 }
 
@@ -206,6 +228,9 @@ struct DownloadMark:View {
             Image(systemName:"arrow.down.circle.fill").font(.system(size:11,weight:.bold)).foregroundStyle(Color.rose)
         } else if dl.working == id {
             ProgressView().controlSize(.mini).tint(Color.rose)
+        } else if BrewFiles.isCloud(id) {
+            // (6.9) in your cloud, not on this iPhone: it streams
+            Image(systemName:"cloud").font(.system(size:10,weight:.bold)).foregroundStyle(Color.faded).accessibilityLabel("In your cloud")
         }
     }
 }
@@ -231,7 +256,7 @@ struct DownloadSettings:View {
                 Toggle("Download on Wi-Fi only",isOn:$wifiOnly)
                 Button {
                     dl.download(p.songs.filter { p.likes.contains($0.id) })
-                } label: { Label("Download all liked songs",systemImage:"heart.circle") }
+                } label: { Label(p.own ? "Download liked cloud songs" : "Download all liked songs",systemImage:"heart.circle") }
                 if dl.count > 0 {
                     Button("Remove all downloads",role:.destructive) { confirm = true }
                         .confirmationDialog("Remove all \(dl.count) downloaded songs?",isPresented:$confirm,titleVisibility:.visible) {
@@ -273,17 +298,18 @@ struct DownloadsPage:View {
 struct OfflineBanner:View {
     @EnvironmentObject private var p:Player
     @ObservedObject private var dl = Downloads.shared
+    @ObservedObject private var net = Net.shared
     var body:some View {
-        if dl.offline {
+        if dl.offline || !net.online {
             HStack(spacing:10) {
                 Image(systemName:"wifi.slash").font(.system(size:15,weight:.bold)).foregroundStyle(Color.pale)
                 VStack(alignment:.leading,spacing:2) {
                     Text("You're offline").font(.brew(14,"ExtraBold"))
-                    Text(dl.count > 0 ? "Your \(dl.count) downloaded songs still play." : "Download songs to play them without internet.")
+                    Text(p.own ? "Your songs on this iPhone still play." : dl.count > 0 ? "Your \(dl.count) downloaded songs still play." : "Download songs to play them without internet.")
                         .font(.brew(12.5)).foregroundStyle(Color.latte)
                 }
                 Spacer(minLength:0)
-                if dl.count > 0 {
+                if !p.own && dl.count > 0 {
                     Button("Play") { p.begin(p.songs.filter { dl.has($0.id) },at:0,from:"Downloads",shuffle:true) }
                         .font(.brew(13,"ExtraBold")).foregroundStyle(Color.ink)
                         .padding(.horizontal,14).padding(.vertical,8).background(Color.rose,in:Capsule())

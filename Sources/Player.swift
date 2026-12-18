@@ -67,6 +67,10 @@ import MediaPlayer
     private var liveFetch:Task<Void,Never>?
     private var artwork:MPMediaItemArtwork?
     @Published private(set) var aura:SongAura?
+    // (0.11) codec, bit depth, sample rate and bitrate of the playing file (read from the file, cached per song)
+    @Published private(set) var quality:FileQuality?
+    private var qualities = [String:FileQuality]()
+    private var qualityTask:Task<Void,Never>?
     @Published var current: Song? = nil {
         didSet {
             guard oldValue?.id != current?.id || oldValue?.cover != current?.cover else { return }
@@ -186,6 +190,12 @@ import MediaPlayer
         signedIn = true
     }
     #endif
+    /// (6.9 build 27) Hosting with live sound starts: the songs already queued get their audio tap too.
+    func liveTaps() {
+        for item in audio.items() { LiveTap.attach(item) }
+        if let item = incoming?.currentItem { LiveTap.attach(item) }
+        LiveTap.setCurrent(audio.currentItem)
+    }
     private func observeAudio() {
         observer = audio.observe(\.currentItem, options:[.new]) { [weak self] _,_ in
             Task { @MainActor in self?.syncItem() }
@@ -315,6 +325,7 @@ import MediaPlayer
                 testflight = data.me?.testflight
                 UserDefaults.standard.set(["id":id,"name":data.me?.name ?? "Brew","username":data.me?.username ?? ""],forKey:"brewOwnAccount")
                 openOwn(id:id,name:data.me?.name ?? "Brew",username:data.me?.username)
+                MyMusic.shared.cloudOn = data.me?.cloud == true   // (6.9) songs in your cloud join the library
                 Task { if await MyMusic.shared.sync(force:true) { self.applyOwn() } }
                 return
             }
@@ -355,6 +366,8 @@ import MediaPlayer
         signedIn = true
         widgetsRecent()
     }
+    // (6.9) this account has songs in its cloud (they stream, and can be downloaded)
+    var hasCloud:Bool { own && MyMusic.shared.cloudCount > 0 }
     func applyOwn() {
         guard own else { return }
         let mine = MyMusic.shared
@@ -410,6 +423,7 @@ import MediaPlayer
         stopBlend()
         liveLines = []; liveSong = nil; liveFetch?.cancel(); lockLine = nil
         sleepTimer(nil); accountID = nil
+        if own { Downloads.shared.removeCloud() }   // (6.9) cloud songs belong to the account that signed out
         own = false; username = nil; testflight = nil
         MyMusic.shared.close(); UserDefaults.standard.removeObject(forKey:"brewOwnAccount")
         session = UUID(); changeCursor = 0; showLyrics = false; route = nil
@@ -436,7 +450,7 @@ import MediaPlayer
         guard pending.insert(id).inserted else { return }
         defer { pending.remove(id) }
         do {
-            if own && MyMusic.isLocal(id) { MyMusic.shared.like(id,on) }
+            if own && MyMusic.shared.fp(of:id) != nil { MyMusic.shared.like(id,on) }   // (6.9) also songs in your cloud
             else if !preview { _ = try await API.call("/api/like",["id":id,"on":on]) }
             guard session == owner else { return }
             if on { celebration += 1; sound("pop"); likes.insert(id); likedAt[id] = Date().timeIntervalSince1970 * 1000 } else { likes.remove(id) }
@@ -565,10 +579,12 @@ import MediaPlayer
                 }
             }
             items[ObjectIdentifier(item)] = i
+            if LiveTap.on { LiveTap.attach(item) } // (build 27) hosting with live sound: friends hear this song too
             audio.insert(item,after:audio.items().last)
         }
     }
     func syncItem() {
+        LiveTap.setCurrent(audio.currentItem) // (build 27) the song that plays is the one friends hear live
         guard let item = audio.currentItem, let i = items[ObjectIdentifier(item)] else {
             stopBlend(); playing = false; publish(); return
         }
@@ -580,7 +596,23 @@ import MediaPlayer
             skipDirection = i >= index ? 1 : -1
             index = i; current = queue[i]; seconds = 0; duration = 0
         }
+        readQuality(item,song:queue[i])
         fill(); publish()
+    }
+    private func readQuality(_ item:AVPlayerItem,song:Song) {
+        if quality?.id == song.id { return }
+        qualityTask?.cancel()
+        if let known = qualities[song.id] { quality = known; return }
+        quality = nil
+        let file = (item.asset as? AVURLAsset).flatMap { $0.url.isFileURL ? $0.url : nil }
+        qualityTask = Task { [weak self] in
+            guard let q = await FileQuality.read(item.asset,id:song.id,file:file), !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self else { return }
+                self.qualities[song.id] = q
+                if self.current?.id == song.id { self.quality = q }
+            }
+        }
     }
     func tick() {
         let active = audio.currentItem != nil && audio.rate > 0
@@ -608,7 +640,7 @@ import MediaPlayer
             let now = Date().timeIntervalSince1970 * 1000
             recent[id] = now; plays[id,default:0] += 1
             widgetsRecent()
-            if own && MyMusic.isLocal(id) { MyMusic.shared.played(id,at:now) }
+            if own && MyMusic.shared.fp(of:id) != nil { MyMusic.shared.played(id,at:now) }
             else if !preview && !visitor {
                 let expected = session
                 Task {
@@ -659,6 +691,7 @@ import MediaPlayer
         if preparedFor !== next {
             stopBlend()
             let copy = AVPlayerItem(asset:next.asset)
+            if LiveTap.on { LiveTap.attach(copy) }
             let candidate = AVQueuePlayer(items:[copy])
             candidate.volume = 0
             candidate.automaticallyWaitsToMinimizeStalling = false
@@ -696,6 +729,7 @@ import MediaPlayer
         preparedFor = nil
         audio = candidate
         audio.automaticallyWaitsToMinimizeStalling = true
+        LiveTap.setCurrent(item)
         items = [ObjectIdentifier(item):index+1]
         index += 1
         current = queue[index]
@@ -724,7 +758,7 @@ import MediaPlayer
         let id = song.id
         beatFetch = Task { [weak self] in
             var data = Downloads.shared.localBass(id)
-            if data == nil && !MyMusic.isLocal(id) { data = try? await API.call("/api/bass/" + id) }
+            if data == nil && !MyMusic.isLocal(id) && !BrewFiles.isCloud(id) { data = try? await API.call("/api/bass/" + id) }
             guard let data, !Task.isCancelled,
                   let json = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
                   let text = json["d"] as? String, let raw = Data(base64Encoded:text) else { return }
@@ -743,7 +777,7 @@ import MediaPlayer
         guard !preview, song.hasLyrics == true else { return }
         let id = song.id
         liveFetch = Task { [weak self] in
-            var fetched = MyMusic.isLocal(id) ? MyMusic.lyrics(id) : try? await API.call("/api/lyrics/" + id)
+            var fetched = MyMusic.isLocal(id) ? MyMusic.lyrics(id) : try? await API.call(API.lyricsPath(id))
             if fetched == nil { fetched = Downloads.localLyrics(id) }
             guard let data = fetched,
                   let model = (try? JSONDecoder().decode(Lyrics.self,from:data))?.model,

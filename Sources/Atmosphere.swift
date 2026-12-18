@@ -111,6 +111,8 @@ struct BrewSky:View {
     @AppStorage("seasonDecor") var seasons = true
     @AppStorage("artBackdrop") var backdrop = true
     @AppStorage("songAura") var auraOn = true
+    @AppStorage(BrewLook.appliedKey) private var lookName = BrewLook.current.rawValue
+    private var look:BrewLook { BrewLook(rawValue:lookName) ?? .brew }
     @State private var clock = SkyClock()
     @State private var rain = Date.distantPast
     @State private var low = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -134,7 +136,7 @@ struct BrewSky:View {
                     .id(tint.id).transition(.opacity)
             }
             if sky {
-                RadialGradient(colors:[Color(brew:0x713646).opacity(0.29),.clear],center:.topTrailing,startRadius:0,endRadius:480)
+                RadialGradient(colors:[Color(brew:look.palette.glow).opacity(0.29),.clear],center:.topTrailing,startRadius:0,endRadius:480)
                 // Low Power Mode keeps the sky moving, just at fewer frames per second.
                 TimelineView(.animation(minimumInterval:low ? 1.0/15 : 1.0/30,paused:!running)) { timeline in
                     Canvas { ctx,size in
@@ -155,6 +157,13 @@ struct BrewSky:View {
         .onReceive(NotificationCenter.default.publisher(for:.NSProcessInfoPowerStateDidChange)) { _ in
             Task { @MainActor in low = ProcessInfo.processInfo.isLowPowerModeEnabled }
         }
+    }
+    // a cookie, or the look's own thing (a moon, a leaf, a fish, a raindrop…)
+    private func faller(_ c:inout GraphicsContext,_ i:Int) {
+        let things = look.falling
+        if things.isEmpty { cookie(&c); return }
+        let colors = look.fallColors
+        things[i % things.count].draw(&c,color:colors[i % colors.count])
     }
     private func paint(_ ctx:inout GraphicsContext,_ size:CGSize,now:Date) {
         let elapsed = CGFloat(now.timeIntervalSince(clock.start))
@@ -185,7 +194,7 @@ struct BrewSky:View {
             if i%5 == 0 {
                 let scale:CGFloat = 0.55 + CGFloat(i%4)*0.09
                 c.scaleBy(x:scale,y:scale)
-                cookie(&c)
+                faller(&c,i)
             } else if special {
                 if let tint {
                     c.opacity = Double(fade) * 0.3
@@ -203,7 +212,7 @@ struct BrewSky:View {
                 }
             } else {
                 let pinkBit = tint?.color ?? .pale
-                let creamBit = tint?.light ?? .cream
+                let creamBit = tint?.light ?? (look == .brew ? .cream : Color(brew:look.palette.bit))
                 c.fill(Path(roundedRect:CGRect(x:0,y:0,width:3,height:5),cornerRadius:1),with:.color(i%2 == 0 ? pinkBit : creamBit))
             }
         }
@@ -218,7 +227,7 @@ struct BrewSky:View {
                 c.translateBy(x:size.width*CGFloat(1 + (i*5)%14)/15,y:y)
                 c.rotate(by:.radians(Double(age)*4+Double(i)))
                 c.opacity = 0.6 * Double(min(1, min(y - 68, size.height - 87 - y) / 35))
-                cookie(&c)
+                faller(&c,i)
             }
         }
     }

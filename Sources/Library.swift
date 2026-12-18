@@ -140,6 +140,8 @@ struct Library: Decodable {
         let name: String; let kind: String?; let id:Int?; var sample:Bool? = nil; var visit:Bool? = nil
         // 6.0: the @username you sign in with, and own = your own music files (no access to cookie's library)
         var username:String? = nil; var own:Bool? = nil; var testflight:String? = nil
+        // (6.9) cloud = this account has songs in its private cloud to show
+        var cloud:Bool? = nil
     }
     let me: Account?
     struct Status: Decodable {
@@ -185,7 +187,12 @@ struct Lyrics: Decodable {
     let model: Model?
 }
 enum API {
-    static let root = URL(string: "https://cukees.com")!
+    /// (6.9 build 27) Which Brew server the app talks to: cukees.com, or for a test build the one named in project.yml
+    /// (Info.plist key BrewServer, for example https://cukees-staging.saltysimonx.workers.dev).
+    static let root:URL = {
+        if let s = Bundle.main.object(forInfoDictionaryKey:"BrewServer") as? String, s.hasPrefix("https://"), let u = URL(string:s) { return u }
+        return URL(string: "https://cukees.com")!
+    }()
     static func call(_ path: String, _ body: [String:Any]? = nil, method: String? = nil) async throws -> Data {
         var req = URLRequest(url: URL(string:path,relativeTo:root)!.absoluteURL)
         req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -206,6 +213,11 @@ enum API {
             throw NSError(domain:"Brew",code:status,userInfo:[NSLocalizedDescriptionKey:text])
         }
         return data
+    }
+    // (6.9) Lyrics of a cloud song are kept with your account by fingerprint, like the lyrics of your own files.
+    static func lyricsPath(_ id:String) -> String {
+        guard let fp = BrewFiles.cloudFingerprint(id) else { return "/api/lyrics/" + id }
+        return "/api/local/lyrics/" + (fp.addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? fp)
     }
     static func library() async throws -> Library {
         let data = try await call("/api/library?view=phone")

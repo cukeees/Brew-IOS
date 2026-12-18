@@ -17,6 +17,13 @@ import Foundation
           {"id":"c","akey":"c","m":{"title":"Untitled","artist":"Simo","album":"Club"}}
         ]
         """#
+        // (6.9) cloud songs: "p" + 16 hex letters, the fingerprint without "t:"
+        precondition(BrewFiles.isCloud("p0123456789abcdef") && !BrewFiles.isCloud("p0123") && !BrewFiles.isCloud("f:0123456789abcdef") && !BrewFiles.isCloud("pzzzzzzzzzzzzzzzz"))
+        precondition(BrewFiles.cloudFingerprint("p0123456789abcdef") == "t:0123456789abcdef" && BrewFiles.cloudID("t:0123456789abcdef") == "p0123456789abcdef")
+        precondition(BrewFiles.cloudID("pl:abc") == nil && BrewFiles.cloudID("st:look") == nil)
+        precondition(API.lyricsPath("p0123456789abcdef") == "/api/local/lyrics/t%3A0123456789abcdef" && API.lyricsPath("abc") == "/api/lyrics/abc")
+        let cloudMe = try JSONDecoder().decode(Library.self,from:Data(#"{"me":{"id":7,"name":"A","own":true,"cloud":true},"tracks":[],"playlists":[],"state":[]}"#.utf8))
+        precondition(cloudMe.me?.cloud == true && oldCatalog.me?.cloud == nil)
         let tracks = try JSONDecoder().decode([Song].self,from:Data(fixture.utf8))
         let catalog = Catalog(tracks)
         precondition(catalog.albums.count == 1)

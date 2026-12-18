@@ -71,7 +71,7 @@ struct LibraryPage:View {
     var body:some View {
         ScrollView(.horizontal,showsIndicators:false) {
             HStack(spacing:8) {
-                ForEach((p.guest || p.own ? ["Playlists","Albums","Artists","Songs"] : ["Playlists","Albums","Artists","Songs","Downloads"]) + (p.sample ? [] : ["Charts"]),id:\.self) { name in
+                ForEach((p.guest || (p.own && !p.hasCloud) ? ["Playlists","Albums","Artists","Songs"] : ["Playlists","Albums","Artists","Songs","Downloads"]) + (p.sample ? [] : ["Charts"]),id:\.self) { name in
                     Button(name) { category = name }.font(.brew(14)).padding(.horizontal,14).frame(height:34)
                         .foregroundStyle(category == name ? Color.ink : .latte).background(category == name ? Color.rose : .mocha,in:Capsule())
                 }
@@ -111,7 +111,7 @@ struct LibraryPage:View {
                     ForEach(["Recently added","A–Z","Most played"],id:\.self) { name in
                         Button(name) { sort = name }.font(.brew(13)).padding(.horizontal,12).padding(.vertical,7)
                             .foregroundStyle(sort == name ? Color.cream : .faded)
-                            .background(sort == name ? Color(brew:0x34261e) : .clear,in:RoundedRectangle(cornerRadius:8))
+                            .background(sort == name ? Color.rose.opacity(0.16) : .clear,in:RoundedRectangle(cornerRadius:8))
                     }
                     Button { p.begin(tracks,at:0,from:"Songs",shuffle:true) } label: { Glyph("shuffle").frame(width:44,height:44) }
                         .accessibilityLabel("Shuffle songs")
@@ -163,13 +163,13 @@ struct SearchPage:View {
     @ViewBuilder var browse:some View {
         HStack(spacing:0) {
             VStack(alignment:.leading,spacing:8) {
-                Text("BREW  /  SEARCH").font(.brew(9,"ExtraBold")).tracking(1.8).foregroundStyle(Color(brew:0xffb2cd))
+                Text("BREW  /  SEARCH").font(.brew(9,"ExtraBold")).tracking(1.8).foregroundStyle(Color.pale)
                 Text("What's on repeat?").font(.brew(22,"ExtraBold")).tracking(-0.9).minimumScaleFactor(0.8)
                 Text("Find a song, artist, album or even a line of lyrics.").font(.brew(13,"Regular")).foregroundStyle(Color(brew:0xf0c9bc))
             }.frame(maxWidth:.infinity,alignment:.leading)
             BrewArt.image("vinyl").resizable().scaledToFit().frame(maxWidth:112).rotationEffect(.degrees(-6))
         }.padding(16).frame(minHeight:140)
-        .background(LinearGradient(colors:[Color(brew:0x351d1a),Color(brew:0x5a2934),Color(brew:0xa24d54)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:17))
+        .background(LinearGradient(colors:[Color.mocha,Color(brew:BrewLook.current.palette.glow),Color.rose.opacity(0.55)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:17))
         .overlay(RoundedRectangle(cornerRadius:17).stroke(Color.pale.opacity(0.22))).padding(.vertical,18)
         FlowChips {
             ForEach(p.catalog.picks,id:\.self) { pick in

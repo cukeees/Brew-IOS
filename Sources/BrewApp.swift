@@ -1,11 +1,14 @@
 import SwiftUI
+import SafariServices
 
 @main
 struct BrewApp: App {
     @StateObject private var player = Player()
+    // (6.3) the look: picking another one redraws every screen in its colours (the music keeps playing)
+    @AppStorage(BrewLook.appliedKey) private var look = BrewLook.current.rawValue
     var body: some Scene {
         WindowGroup {
-            Root().environmentObject(player).preferredColorScheme(.dark)
+            Root().id(look).environmentObject(player).preferredColorScheme(.dark)
                 .tint(.rose).font(.brew(15)).foregroundStyle(Color.cream)
         }
     }
@@ -18,6 +21,7 @@ struct Root: View {
     @FocusState private var focus: Field?
     private enum Field { case user, pass }
     @State private var checking = true
+    @State private var inApp: URL?   // (6.3) sign-up and help open inside Brew (App Review: no sending people out to the browser)
 
     @Environment(\.scenePhase) private var phase
     var body: some View {
@@ -59,6 +63,10 @@ struct Root: View {
                                 Text(p.busy ? "Opening Brew…" : "Sign in").font(.brew(17,"ExtraBold")).frame(maxWidth:.infinity).padding()
                                     .background(Color.rose,in:Capsule()).foregroundStyle(Color.roast)
                             }.disabled(password.isEmpty || p.busy)
+                            // (6.4) forgot password: a recovery code on cukees.com sets a new one
+                            Button { inApp = URL(string:"https://cukees.com/login?app=ios#forgot")! } label: {
+                                Text("Forgot your password?").font(.brew(14,"Bold")).underline()
+                            }.foregroundStyle(Color.latte)
                             Button {
                                 password = ""
                                 Task { await p.refresh(taste:true) }
@@ -69,11 +77,12 @@ struct Root: View {
                             Text("Three instrumentals, timed lyrics and a video. No account needed. Sample sessions don’t save changes.").font(.brew(14)).foregroundStyle(Color.latte)
                             VStack(spacing:6) {
                                 Text("New to Brew?").font(.brew(15,"Bold"))
-                                Link(destination:URL(string:"https://cukees.com/#signup")!) {
-                                    Text("Create a free account on cukees.com").font(.brew(15,"ExtraBold")).underline()
+                                Button { inApp = URL(string:"https://cukees.com/signup?app=ios")! } label: {
+                                    Text("Create a free account").font(.brew(15,"ExtraBold")).underline()
                                 }.foregroundStyle(Color.pale)
                                 Text("Free accounts play their own music files. Your songs stay on your devices; likes, playlists and lyrics sync.").font(.brew(12.5)).foregroundStyle(Color.latte)
                                 Link("Privacy policy",destination:API.root.appendingPathComponent("privacy")).font(.brew(13,"Bold")).foregroundStyle(Color.latte)
+                                Link("Help",destination:API.root.appendingPathComponent("support")).font(.brew(13,"Bold")).foregroundStyle(Color.latte)
                             }.padding(.top,14)
                         }.multilineTextAlignment(.center).frame(maxWidth:420).padding(26)
                             .frame(maxWidth:.infinity,minHeight:geo.size.height)
@@ -103,6 +112,15 @@ struct Root: View {
                 p.route = "play:" + url.lastPathComponent
                 return
             }
+            // (6.9 build 25) an invite link to a listening session: cukeesbrew://join/<session> (from cukees.com/j/<session>)
+            if route == "join", url.pathComponents.count > 1 {
+                let rid = url.lastPathComponent
+                if rid.range(of:"^g[A-Za-z0-9]{9}$",options:.regularExpression) != nil {
+                    Together.shared.player = p
+                    Task { await Together.shared.joinLink(rid) }
+                }
+                return
+            }
             guard ["home","search","liked","shuffle","lyrics"].contains(route) else { return }
             p.route = route
         }
@@ -120,8 +138,21 @@ struct Root: View {
                 do { try await Task.sleep(for:.seconds(30)) } catch { return }
             }
         }
+        // (6.3) music dropped into Files → On My iPhone → Brew (or copied there with a cable) joins the library on opening
+        .task(id:phase == .active && p.signedIn && p.own && !p.preview) {
+            guard phase == .active, p.signedIn, p.own, !p.preview else { return }
+            if let r = await MyMusic.shared.importInbox(), r.added + r.lyrics + r.failed > 0 {
+                p.applyOwn()
+                var parts = [String]()
+                if r.added > 0 { parts.append("Added \(r.added) \(r.added == 1 ? "song" : "songs") from the Brew folder") }
+                if r.lyrics > 0 { parts.append("\(r.lyrics) lyric \(r.lyrics == 1 ? "file" : "files")") }
+                if r.failed > 0 { parts.append("\(r.failed) couldn't play (moved to \"\(MyMusic.asideName)\")") }
+                p.note(parts.joined(separator:" · "))
+            }
+        }
         // Remember the queue and position so Brew can pick up where you left off next time.
         .onChange(of:phase) { if phase != .active { p.saveSession() } }
+        .sheet(item:$inApp) { url in InAppSafari(url:url).ignoresSafeArea() }
         .alert("Brew", isPresented: Binding(get: { p.message != nil }, set: { if !$0 { p.message = nil } })) {
             Button("OK") { p.message = nil }
         } message: { Text(p.message ?? "") }
@@ -135,3 +166,17 @@ struct Root: View {
     }
 }
 
+
+
+// (6.3) cukees.com pages inside Brew (Safari view controller: shares nothing with the app, but never leaves it)
+extension URL: @retroactive Identifiable { public var id: String { absoluteString } }
+struct InAppSafari: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        let vc = SFSafariViewController(url:url)
+        vc.preferredControlTintColor = UIColor(Color.rose)
+        vc.dismissButtonStyle = .done
+        return vc
+    }
+    func updateUIViewController(_ vc: SFSafariViewController, context: Context) {}
+}

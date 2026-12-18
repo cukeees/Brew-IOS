@@ -132,6 +132,11 @@ struct BrewExtras:View {
     @AppStorage("brewTilt") var tilt = true
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
+            Text("Look").font(.brew(20,"ExtraBold"))
+            VStack(alignment:.leading,spacing:10) {
+                LookPicker()
+                Text("Colours for the whole app and what falls behind it. Same looks as Brew on your computer. Your pick is used when you close Settings.").font(.brew(13)).foregroundStyle(Color.latte)
+            }.padding().background(Color.mocha,in:RoundedRectangle(cornerRadius:16))
             Text("Lock Screen").font(.brew(20,"ExtraBold"))
             VStack(alignment:.leading,spacing:12) {
                 Toggle("Lyrics on the Lock Screen",isOn:$lockLyrics)
@@ -152,7 +157,7 @@ struct BrewExtras:View {
                 Toggle("Interface sounds",isOn:$sounds)
                 Text("Soft taps and chimes while music is paused.").font(.brew(13)).foregroundStyle(Color.latte)
                 Toggle("Opening animations",isOn:$intros)
-                Toggle("Cookies & music notes",isOn:$sky)
+                Toggle("Falling things",isOn:$sky)
                 Toggle("Song aura",isOn:$aura)
                 Text("The sky takes each cover's colour, and what falls matches it: hearts, stars, petals, snow, bubbles or notes.").font(.brew(13)).foregroundStyle(Color.latte)
                 Toggle("Seasonal decorations",isOn:$seasons)

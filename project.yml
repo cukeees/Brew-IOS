@@ -1,4 +1,9 @@
 name: Brew
+# (6.9 build 27) the native WebRTC library, for live sound when listening together (binary builds of Google's WebRTC)
+packages:
+  WebRTC:
+    url: https://github.com/stasel/WebRTC.git
+    majorVersion: 157.0.0
 targets:
   Brew:
     type: application
@@ -25,6 +30,13 @@ targets:
           - CFBundleURLName: com.cukees.brew
             CFBundleURLSchemes: [cukeesbrew]
         UIBackgroundModes: [audio]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        NSLocalNetworkUsageDescription: Brew receives music from your computer over your home Wi-Fi when you choose Copy from computer. Nothing is sent to the internet.
+        ITSAppUsesNonExemptEncryption: false
+        # (build 27) the Brew server this build talks to. For a test build against staging, change it to
+        # https://cukees-staging.saltysimonx.workers.dev and change it back before a real release.
+        BrewServer: https://cukees.com
         NSSupportsLiveActivities: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
@@ -36,6 +48,7 @@ targets:
     dependencies:
       - target: BrewWidgets
         embed: true
+      - package: WebRTC
   BrewWidgets:
     type: app-extension
     platform: iOS
