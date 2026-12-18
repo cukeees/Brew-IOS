@@ -34,6 +34,18 @@ Written without a Mac: **not compiled yet**. Run the "Brew iPhone preview" workf
 5. Sign out: Library → Downloads of the next account is empty.
 6. A free account without cloud: no "Your cloud" in Settings, no Downloads tab.
 
+## Build 31 (18 December 2026)
+
+- **Relay for live sound** (Cloudflare TURN): `LiveRTC.config(room:)` asks cukees.com for relay addresses
+  (`op: ice`) before listening or hosting, kept 3 hours. Needed on work and school Wi-Fi.
+- Hosting sends sound only while a friend without the song needs it (`needLive` from the server; `LiveHost.sync`
+  takes `need:`); a guest without the song asks with `?need=1`. "Asking the host for their sound…" meanwhile.
+- Session limits from the server (4 hours, 15 minutes alone): the reason shows under "Listen together" when it ends,
+  a countdown in the last 10 minutes, "Nobody else is here yet" for the host.
+- Offline: `Sources/Net.swift` watches the connection; Friends, profiles and Charts show "You're offline" at the top;
+  the Home banner says "Your songs on this iPhone still play" for own-music accounts.
+- Simulator build and launch on GitHub passed (run 50247629712, branch `claude/build27-live-sound`). Not on a phone.
+
 ## Build 30 (18 December 2026)
 
 - **Chat in the session.** `Sources/SessionChat.swift` is the view (lines, eight reactions, text field); `Together`
