@@ -621,7 +621,7 @@ import CryptoKit
     static var now: Double { (Date().timeIntervalSince1970 * 1000).rounded() }
     struct Tags { var title,artist,album:String?; var duration = 0.0; var art:Data?; var playable = false }
     nonisolated static func readTags(_ url:URL) async -> Tags {
-        let asset = AVURLAsset(url:url)
+        let asset = AVURLAsset(url:url,options:[AVURLAssetPreferPreciseDurationAndTimingKey:true]) // (build 32) the real length, not an estimate
         var tags = Tags()
         tags.playable = (try? await asset.load(.isPlayable)) ?? false
         if let d = try? await asset.load(.duration), d.seconds.isFinite { tags.duration = d.seconds }

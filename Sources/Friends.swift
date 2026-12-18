@@ -409,6 +409,8 @@ struct ProfileScreen:View {
         clearChat(); endCopies()
         LiveSound.shared.stop(); LiveHost.shared.stop(tell:false) // the session ends anyway
     }
+    /// (build 32) listening to someone else's session (the host picks the music)
+    var following:Bool { id != nil && !host }
     /// (build 32) the session changed (word from cukees.com over the open connection): look now, not at the next check
     func poke() { Task { await tick() } }
     private var ticking = false, tickAgain = false
@@ -551,9 +553,13 @@ struct ProfileScreen:View {
                 let model:[[String:Any]] = lines.map { l in
                     var line:[String:Any] = ["text":l["x"] as? String ?? ""]
                     if let t = l["t"] as? Double { line["start"] = t }
-                    if let w = l["w"] as? [[Any]] { line["words"] = w.compactMap { a in
-                        guard a.count >= 3, let st = (a[0] as? NSNumber)?.doubleValue, let en = (a[1] as? NSNumber)?.doubleValue else { return nil }
-                        return ["text":a[2] as? String ?? "","start":st,"end":en,"space":true] as [String:Any] } }
+                    if let w = l["w"] as? [[Any]] {
+                        let words:[[String:Any]] = w.compactMap { (a:[Any]) -> [String:Any]? in
+                            guard a.count >= 3, let st = (a[0] as? NSNumber)?.doubleValue, let en = (a[1] as? NSNumber)?.doubleValue else { return nil }
+                            return ["text":a[2] as? String ?? "","start":st,"end":en,"space":true]
+                        }
+                        line["words"] = words
+                    }
                     return line
                 }
                 TempSongs.lyrics[sid] = try? JSONSerialization.data(withJSONObject:["model":["synced":ly["synced"] as? Bool ?? false,"lines":model]])

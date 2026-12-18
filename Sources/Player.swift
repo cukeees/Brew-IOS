@@ -573,15 +573,17 @@ import MediaPlayer
             let asset:AVURLAsset
             if let temp = TempSongs.audio[queue[i].id] {
                 // (build 32) the host's shared copy: fetched early (a file here) or streamed from cukees.com (signed link)
-                var options = [String:Any]()
+                var options:[String:Any] = [AVURLAssetPreferPreciseDurationAndTimingKey:temp.isFileURL]
                 if let mime = TempSongs.mime[queue[i].id] { options[AVURLAssetOverrideMIMETypeKey] = mime }
                 asset = AVURLAsset(url:temp,options:options)
             } else if !preview, let mine = MyMusic.shared.file(queue[i].id) {
                 // Your own music file on this iPhone.
-                asset = AVURLAsset(url:mine)
+                // (build 32) measured, not estimated: some MP3s (varying bitrate, no table of contents) were shown at
+                // double their length, and the next song's sound played under the old title. Cheap for files on the phone.
+                asset = AVURLAsset(url:mine,options:[AVURLAssetPreferPreciseDurationAndTimingKey:true])
             } else if !preview, let local = Downloads.shared.file(queue[i].id) {
                 // Downloaded: play the file on the iPhone (works with no internet).
-                var options = [String:Any]()
+                var options:[String:Any] = [AVURLAssetPreferPreciseDurationAndTimingKey:true] // (build 32) measured length, see above
                 if let mime = local.mime, mime.hasPrefix("audio/") { options[AVURLAssetOverrideMIMETypeKey] = mime }
                 asset = AVURLAsset(url:local.url,options:options)
             } else {
@@ -649,7 +651,13 @@ import MediaPlayer
             if active && delta > 0 && delta < 1.5 { heard += delta }
             lastTime = time; seconds = max(0,time)
         }
-        let length = item.duration.seconds
+        var length = item.duration.seconds
+        // (build 32) a streamed MP3's length can still be an estimate (double, for some files): the song's own length
+        // from its tags wins when they disagree by more than a quarter, and the song ends there
+        if let known = current?.m.duration, known > 20, length.isFinite, length > known * 1.25 {
+            length = known
+            if time.isFinite && time > known + 1.5 && active && !Together.shared.following { endOfSong(); return }
+        }
         if length.isFinite && length > 0 && duration != length { duration = length; publish() }
         if jump > 0 && duration > 0 { let t = jump; jump = 0; seek(t); return }
         liveUpdate()
@@ -795,7 +803,8 @@ import MediaPlayer
         guard !preview, song.hasLyrics == true else { return }
         let id = song.id
         liveFetch = Task { [weak self] in
-            var fetched = TempSongs.lyrics[id] ?? (MyMusic.isLocal(id) ? MyMusic.lyrics(id) : try? await API.call(API.lyricsPath(id)))
+            var fetched:Data? = TempSongs.lyrics[id]
+            if fetched == nil { fetched = MyMusic.isLocal(id) ? MyMusic.lyrics(id) : try? await API.call(API.lyricsPath(id)) }
             if fetched == nil { fetched = Downloads.localLyrics(id) }
             guard let data = fetched,
                   let model = (try? JSONDecoder().decode(Lyrics.self,from:data))?.model,
@@ -872,6 +881,11 @@ import MediaPlayer
         if audio.currentItem == nil { startFromSaved() }
         else if audio.rate > 0 { audio.pause() } else { BrewSounds.shared.stop(); audio.play() }
         playing = audio.rate > 0; publish()
+    }
+    /// (build 32) the end of a song whose file claims to be longer than it is: on to the next one, like a normal end
+    private func endOfSong() {
+        if repeatMode == 1 { seek(0); return }
+        if index+1 < queue.count || repeatMode == 2 { driven = true; next(); driven = false } else { audio.pause(); playing = false; publish() }
     }
     func next() {
         if hostControls() { return }
