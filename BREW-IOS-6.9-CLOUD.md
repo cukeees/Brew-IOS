@@ -34,6 +34,16 @@ Written without a Mac: **not compiled yet**. Run the "Brew iPhone preview" workf
 5. Sign out: Library → Downloads of the next account is empty.
 6. A free account without cloud: no "Your cloud" in Settings, no Downloads tab.
 
+## Build 30 (18 December 2026)
+
+- **Chat in the session.** `Sources/SessionChat.swift` is the view (lines, eight reactions, text field); `Together`
+  in `Friends.swift` holds `chat` and `say(_:)`. Lines come with every session answer (`chat`, with `me` to tell which
+  are mine); a line you send shows at once, greyed, until cukees.com has it. A reaction is a chat line.
+- Compiles and launches in the simulator on GitHub: run 50236250645, branch `claude/build27-live-sound`.
+- Not tried on a phone and not against a real session: the keyboard over the list, scrolling to the newest line and
+  the look in the other colour looks are unseen.
+- The new session intro and page motion of the computer app and phone site are not in the iPhone app.
+
 ## Build 29 (18 December 2026)
 
 - Live sound is sent and asked for at 256 kbit/s stereo Opus (was lower), in `LiveSound.swift`.
