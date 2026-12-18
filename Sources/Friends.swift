@@ -12,11 +12,11 @@ private func emojiFor(_ animal:String?) -> String {
 private let reactions = ["🔥","💗","😭","🕺","🍪","🤯","👀","🎧"]
 
 struct SocialData:Decodable {
-    struct Me:Decodable { let username:String?; let animal:String?; let vis:String; let bio:String; let live:Bool; let quiet:Double; let streak:Int; let best:Int; let hidden:Hidden }
+    struct Me:Decodable { var id:Int? = nil; var av:Int? = nil; let username:String?; let animal:String?; let vis:String; let bio:String; let live:Bool; let quiet:Double; let streak:Int; let best:Int; let hidden:Hidden }
     struct Hidden:Decodable { let songs:Int; let artists:[String] }
     struct Live:Decodable { let title:String; let artist:String }
-    struct Friend:Decodable,Identifiable { let id:Int; let username:String; let name:String; let animal:String?; let bio:String; let streak:Int; let live:Live?; let room:String? }
-    struct Person:Decodable,Identifiable { let id:Int; let username:String; let name:String; let animal:String? }
+    struct Friend:Decodable,Identifiable { let id:Int; let username:String; let name:String; let animal:String?; let bio:String; let streak:Int; let live:Live?; let room:String?; var av:Int? = nil; var tint:String? = nil; var plus:Bool? = nil }
+    struct Person:Decodable,Identifiable { let id:Int; let username:String; let name:String; let animal:String?; var av:Int? = nil }
     struct React:Decodable,Identifiable { let id:Int; let e:String; let ti:String; let ar:String; let username:String }
     let room:String?; let me:Me; let friends:[Friend]; let incoming:[Person]; let outgoing:[Person]; let reacts:[React]
 }
@@ -35,13 +35,22 @@ struct ProfileData:Decodable {
 
 private struct Face:View {
     let name:String; let animal:String?; var size:CGFloat = 40
+    var id:Int? = nil; var av:Int? = nil; var ring:Bool = false
     var body:some View {
         let e = emojiFor(animal)
-        Text(e.isEmpty ? String(name.prefix(1)).uppercased() : e)
-            .font(e.isEmpty ? .brew(size * 0.42,"ExtraBold") : .system(size:size * 0.55))
-            .foregroundStyle(Color.cream)
-            .frame(width:size,height:size).background(Color.rose.opacity(0.22),in:Circle())
-            .accessibilityHidden(true)
+        ZStack {
+            Text(e.isEmpty ? String(name.prefix(1)).uppercased() : e)
+                .font(e.isEmpty ? .brew(size * 0.42,"ExtraBold") : .system(size:size * 0.55))
+                .foregroundStyle(Color.cream)
+                .frame(width:size,height:size).background(Color.rose.opacity(0.22),in:Circle())
+            // (build 32) the profile picture, like on the computer
+            if let id, let av, av > 0, let url = URL(string:"/api/social/avatar/\(id)?v=\(av)",relativeTo:API.root) {
+                AsyncImage(url:url.absoluteURL) { img in img.resizable().scaledToFill() } placeholder: { Color.clear }
+                    .frame(width:size,height:size).clipShape(Circle())
+            }
+        }
+        .overlay(Circle().stroke(Color.rose,lineWidth:ring ? 2.5 : 0).padding(-3))
+        .accessibilityHidden(true)
     }
 }
 
@@ -75,9 +84,13 @@ struct FriendsScreen:View {
     @State private var data:SocialData?
     @State private var error = ""
     @State private var addName = ""
+    @State private var found:[Found] = []
     @State private var bio = ""
     @State private var busy = false
     @State private var notice = ""
+    @State private var settings = false
+    @State private var path = NavigationPath()
+    struct Found:Decodable,Hashable { let username:String; let animal:String?; let friend:Bool?; let asked:Bool? }
 
     @MainActor private func load() async {
         do { let d = try JSONDecoder().decode(SocialData.self,from:try await API.call("/api/social")); data = d; bio = d.me.bio; error = "" }
@@ -89,137 +102,260 @@ struct FriendsScreen:View {
         do { _ = try await API.call(path,body,method:method); notice = ok; Haptics.tap(); await load() }
         catch { notice = error.localizedDescription }
     }
+    // (build 32) names show up while you type, like on the computer
+    @MainActor private func find(_ q:String) async {
+        let t = q.trimmingCharacters(in:.whitespaces).lowercased()
+        guard t.count >= 2, let enc = t.addingPercentEncoding(withAllowedCharacters:.alphanumerics) else { found = []; return }
+        try? await Task.sleep(for:.milliseconds(220))
+        guard t == addName.trimmingCharacters(in:.whitespaces).lowercased() else { return }
+        struct R:Decodable { let people:[Found] }
+        if let d = try? await API.call("/api/social/find?q=" + enc), let r = try? JSONDecoder().decode(R.self,from:d) { found = r.people }
+    }
+    private func card<C:View>(@ViewBuilder _ c:() -> C) -> some View {
+        VStack(alignment:.leading,spacing:12) { c() }
+            .padding(16).frame(maxWidth:.infinity,alignment:.leading)
+            .background(Color.mocha.opacity(0.85),in:RoundedRectangle(cornerRadius:22,style:.continuous))
+            .overlay(RoundedRectangle(cornerRadius:22,style:.continuous).stroke(Color.cream.opacity(0.06),lineWidth:1))
+    }
+    private func heading(_ t:String,_ n:Int? = nil) -> some View {
+        HStack(alignment:.firstTextBaseline,spacing:8) {
+            Text(t).font(.brew(19,"ExtraBold"))
+            if let n { Text("\(n)").font(.brew(14,"Bold")).foregroundStyle(Color.faded) }
+        }.padding(.top,6)
+    }
+    private func pill(_ label:String,on:Bool,_ action:@escaping () -> Void) -> some View {
+        Button(action:action) {
+            Text(label).font(.brew(13,"Bold")).padding(.horizontal,12).padding(.vertical,7)
+                .foregroundStyle(on ? Color.ink : Color.cream)
+                .background(on ? Color.rose : Color.cream.opacity(0.08),in:Capsule())
+        }.buttonStyle(.plain)
+    }
+
     var body:some View {
-        NavigationStack {
-            List {
-                if !net.online { Section { OfflineNote(text:"Friends and listening together need the internet.") } } // (build 31)
-                if let d = data {
-                    Section {
-                        HStack(spacing:12) {
-                            Face(name:d.me.username ?? "?",animal:d.me.animal,size:52)
-                            VStack(alignment:.leading,spacing:3) {
-                                Text("@" + (d.me.username ?? "")).font(.brew(17,"ExtraBold"))
-                                if d.me.streak > 1 { Text("🔥 \(d.me.streak) days in a row").font(.brew(13)).foregroundStyle(Color.latte) }
-                            }
-                            Spacer()
-                            NavigationLink("My profile") { ProfileScreen(username:d.me.username ?? "") }.font(.brew(14,"Bold")).fixedSize()
-                        }
-                        Picker("Who sees your profile",selection:Binding(get:{ d.me.vis },set:{ v in Task { await act("/api/social/profile",["vis":v],method:"PUT") } })) {
-                            Text("Only me").tag("private"); Text("Friends").tag("friends"); Text("Everyone").tag("public")
-                        }.pickerStyle(.segmented)
-                        Toggle("Show friends what I'm playing",isOn:Binding(get:{ d.me.live },set:{ v in Task { await act("/api/social/profile",["live":v],method:"PUT") } }))
-                        Menu {
-                            if d.me.quiet > Date().timeIntervalSince1970 * 1000 { Button("Turn off") { Task { await act("/api/social/profile",["quiet":0],method:"PUT") } } }
-                            Button("1 hour") { Task { await act("/api/social/profile",["quiet":60],method:"PUT") } }
-                            Button("8 hours") { Task { await act("/api/social/profile",["quiet":480],method:"PUT") } }
-                            Button("1 day") { Task { await act("/api/social/profile",["quiet":1440],method:"PUT") } }
-                        } label: {
-                            LabeledContent("Private listening",value:d.me.quiet > Date().timeIntervalSince1970 * 1000 ? "On" : "Off")
-                        }
-                        TextField("A line about you",text:$bio).onSubmit { Task { await act("/api/social/profile",["bio":bio],method:"PUT",ok:"Saved") } }
-                    } header: { Text("You") } footer: { Text("Private listening: nothing you play is shown or counted while it's on. Hidden from others: \(d.me.hidden.songs) songs\(d.me.hidden.artists.isEmpty ? "" : ", \(d.me.hidden.artists.count) artists") (hide them in Brew on your computer).") }
-
-                    Section("Listen together") {
-                        if together.id != nil {
-                            HStack { Text(together.host ? "You're hosting." : "You're listening together."); Spacer(); Button(together.host ? "End" : "Leave",role:.destructive) { together.leave() } }
-                            if !together.song.isEmpty { Text(together.song).font(.brew(15)) }
-                            if together.alone { Text("Nobody else is here yet. A session ends after 15 minutes alone.").font(.brew(12.5)).foregroundStyle(Color.latte) }
-                            if together.endsInMin > 0 { Text("This session ends in \(together.endsInMin) min (sessions last 4 hours at most).").font(.brew(12.5)).foregroundStyle(Color.latte) }
-                            if !together.host && together.missing && !together.song.isEmpty {
-                                // (build 26) no copy of this song on the phone: the host's sound, live
-                                Text(live.state == "on" ? "🔊 You don't have this song, so you hear the host's sound live."
-                                     : live.state == "full" ? "You don't have this song, and the session's live sound is full right now."
-                                     : together.asking ? "You don't have this song. Asking the host for their sound…"
-                                     : !together.hostLive ? "You don't have this song. The host isn't sending live sound, so you follow along without sound."
-                                     : live.state == "retry" ? "Live sound dropped. Connecting again…"
-                                     : "Connecting to the host's sound…")
-                                    .font(.brew(12.5)).foregroundStyle(Color.latte)
-                            } else if together.host && together.otherDevice {
-                                // (build 27) only one device hosts
-                                HStack {
-                                    Text("You're hosting this session from another device. What plays here isn't sent.").font(.brew(12.5)).foregroundStyle(Color.latte)
-                                    Spacer()
-                                    Button("Host from here") { together.hostHere() }.buttonStyle(.bordered)
-                                }
-                            } else if together.host {
-                                // (build 27) friends without the song hear this iPhone live
-                                Toggle(isOn:$liveHost.on) {
-                                    VStack(alignment:.leading,spacing:2) {
-                                        Text("Live sound")
-                                        Text(!liveHost.on ? "Off: friends need their own copy of the song."
-                                             : liveHost.state == "idle" || liveHost.state.isEmpty ? "Starts when a friend without the song joins."
-                                             : liveHost.state == "on" ? "🔊 Friends without the song hear yours live."
-                                             : liveHost.state == "no" ? "Live sound isn't available right now."
-                                             : liveHost.state == "retry" ? "Live sound dropped. Connecting again…"
-                                             : "Starting live sound…").font(.brew(12.5)).foregroundStyle(Color.latte)
-                                    }
-                                }
-                            }
-                            SessionChat(together:together) // (build 30) chat between the people in the session
-                        } else {
-                            if !together.endedNote.isEmpty { Text(together.endedNote).font(.brew(12.5)).foregroundStyle(Color.latte) }
-                            Button("Start a session") { Task { await together.start(p) } }
-                            Text("Join a friend's session and you hear what they play: your own copy if you have the song, their sound live if you don't.").font(.brew(12.5)).foregroundStyle(Color.latte)
-                        }
+        NavigationStack(path:$path) {
+            ScrollView {
+                VStack(alignment:.leading,spacing:16) {
+                    HStack {
+                        Text("Friends").font(.custom("BagelFatOne-Regular",size:38)).foregroundStyle(Color.cream)
+                        Spacer()
+                        Button { dismiss() } label: { Image(systemName:"xmark").font(.system(size:15,weight:.bold)).frame(width:36,height:36).background(Color.cream.opacity(0.08),in:Circle()) }.buttonStyle(.plain)
                     }
-
-                    Section("Add a friend") {
-                        HStack {
-                            TextField("Their exact username",text:$addName).textInputAutocapitalization(.never).autocorrectionDisabled()
-                            Button("Send") { let n = addName; addName = ""; Task { await act("/api/social/request",["username":n],ok:"Request sent") } }.disabled(addName.trimmingCharacters(in:.whitespaces).count < 3 || busy)
+                    if !net.online { OfflineNote(text:"Friends and listening together need the internet.") }
+                    if let d = data { content(d) }
+                    else if !error.isEmpty {
+                        card {
+                            Text(error).foregroundStyle(Color.rose)
+                            Button("Try again") { Task { await load() } }.font(.brew(15,"Bold"))
                         }
-                        if !notice.isEmpty { Text(notice).font(.brew(13)).foregroundStyle(Color.latte) }
-                    }
-                    if !d.incoming.isEmpty {
-                        Section("Requests") {
-                            ForEach(d.incoming) { u in
-                                HStack {
-                                    Face(name:u.username,animal:u.animal); Text("@" + u.username).font(.brew(15,"Bold")); Spacer()
-                                    Button("Accept") { Task { await act("/api/social/accept",["id":u.id],ok:"You're friends now") } }.buttonStyle(.borderedProminent).tint(Color.rose)
-                                    Button("Not now") { Task { await act("/api/social/decline",["id":u.id]) } }
-                                }
-                            }
-                        }
-                    }
-                    if !d.outgoing.isEmpty {
-                        Section("Waiting for an answer") {
-                            ForEach(d.outgoing) { u in HStack { Text("@" + u.username); Spacer(); Button("Cancel") { Task { await act("/api/social/cancel",["id":u.id]) } } } }
-                        }
-                    }
-                    if !d.reacts.isEmpty {
-                        Section("Reactions") {
-                            ForEach(d.reacts.prefix(12)) { r in Text("\(r.e)  @\(r.username) · \(r.ti) — \(r.ar)").font(.brew(14)) }
-                        }
-                    }
-                    Section(d.friends.isEmpty ? "Friends" : "Friends · \(d.friends.count)") {
-                        if d.friends.isEmpty { Text("No friends yet. Ask a friend for their Brew username.").foregroundStyle(Color.latte) }
-                        ForEach(d.friends) { f in
-                            NavigationLink { ProfileScreen(username:f.username) } label: {
-                                HStack(spacing:12) {
-                                    Face(name:f.username,animal:f.animal)
-                                    VStack(alignment:.leading,spacing:2) {
-                                        Text("@" + f.username + (f.streak > 1 ? "  🔥\(f.streak)" : "")).font(.brew(15,"Bold"))
-                                        if let l = f.live { Text("▶ \(l.title) — \(l.artist)").font(.brew(13,"Bold")).foregroundStyle(Color.rose).lineLimit(1) }
-                                        else if !f.bio.isEmpty { Text(f.bio).font(.brew(13)).foregroundStyle(Color.latte).lineLimit(1) }
-                                    }
-                                    Spacer()
-                                    if let room = f.room, together.id != room { Button("Join") { together.join(room) }.buttonStyle(.borderedProminent).tint(Color.rose) }
-                                }
-                            }
-                        }
-                    }
-                } else if !error.isEmpty {
-                    Text(error).foregroundStyle(Color.rose)
-                    Button("Try again") { Task { await load() } }
-                } else { ProgressView() }
+                    } else { ProgressView().frame(maxWidth:.infinity).padding(.top,40) }
+                }
+                .padding(.horizontal,18).padding(.bottom,40)
+                .foregroundStyle(Color.cream)
             }
-            .navigationTitle("Friends").navigationBarTitleDisplayMode(.large)
-            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } } }
+            .background(LinearGradient(colors:[Color.roast,Color.mocha.opacity(0.6),Color.roast],startPoint:.top,endPoint:.bottom).ignoresSafeArea())
+            .navigationBarHidden(true)
+            .navigationDestination(for:String.self) { name in ProfileScreen(username:name).environmentObject(p) }
             .refreshable { await load() }
             .task { await load() }
         }
         .tint(Color.rose)
         .onAppear { together.player = p }
+    }
+
+    @ViewBuilder private func content(_ d:SocialData) -> some View {
+        // ---- you ----
+        card {
+            Button { path.append(d.me.username ?? "") } label: {
+                HStack(spacing:14) {
+                    Face(name:d.me.username ?? "?",animal:d.me.animal,size:58,id:d.me.id,av:d.me.av)
+                    VStack(alignment:.leading,spacing:3) {
+                        Text("@" + (d.me.username ?? "")).font(.brew(18,"ExtraBold"))
+                        Text(d.me.streak > 1 ? "🔥 \(d.me.streak) days in a row" : "See my profile").font(.brew(13,"Bold")).foregroundStyle(Color.pale)
+                    }
+                    Spacer()
+                    Image(systemName:"chevron.right").foregroundStyle(Color.faded)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Button { withAnimation(.snappy) { settings.toggle() } } label: {
+                HStack { Text("Privacy and what friends see").font(.brew(14,"Bold")); Spacer(); Image(systemName:settings ? "chevron.up" : "chevron.down").font(.system(size:12,weight:.bold)) }
+                    .foregroundStyle(Color.latte).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if settings {
+                Text("Who sees your profile and charts").font(.brew(13,"Bold")).foregroundStyle(Color.latte)
+                HStack(spacing:8) {
+                    pill("Only me",on:d.me.vis == "private") { Task { await act("/api/social/profile",["vis":"private"],method:"PUT") } }
+                    pill("Friends",on:d.me.vis == "friends") { Task { await act("/api/social/profile",["vis":"friends"],method:"PUT") } }
+                    pill("Everyone",on:d.me.vis == "public") { Task { await act("/api/social/profile",["vis":"public"],method:"PUT") } }
+                }
+                Toggle("Show friends what I'm playing",isOn:Binding(get:{ d.me.live },set:{ v in Task { await act("/api/social/profile",["live":v],method:"PUT") } })).font(.brew(15))
+                HStack {
+                    Text("Private listening").font(.brew(15))
+                    Spacer()
+                    Menu {
+                        if d.me.quiet > Date().timeIntervalSince1970 * 1000 { Button("Turn off") { Task { await act("/api/social/profile",["quiet":0],method:"PUT") } } }
+                        Button("1 hour") { Task { await act("/api/social/profile",["quiet":60],method:"PUT") } }
+                        Button("8 hours") { Task { await act("/api/social/profile",["quiet":480],method:"PUT") } }
+                        Button("1 day") { Task { await act("/api/social/profile",["quiet":1440],method:"PUT") } }
+                    } label: { Text(d.me.quiet > Date().timeIntervalSince1970 * 1000 ? "On" : "Off").font(.brew(14,"Bold")) }
+                }
+                TextField("A line about you",text:$bio).font(.brew(15)).padding(10).background(Color.roast.opacity(0.6),in:RoundedRectangle(cornerRadius:12))
+                    .onSubmit { Task { await act("/api/social/profile",["bio":bio],method:"PUT",ok:"Saved") } }
+                Text("Private listening: nothing you play is shown or counted while it's on.").font(.brew(12)).foregroundStyle(Color.faded)
+            }
+        }
+        // ---- listen together ----
+        togetherCard(d)
+        // friends' sessions you can join
+        let rooms = d.friends.filter { $0.room != nil && $0.room != together.id }
+        ForEach(rooms) { f in
+            HStack(spacing:12) {
+                Face(name:f.username,animal:f.animal,size:44,id:f.id,av:f.av,ring:true)
+                VStack(alignment:.leading,spacing:2) {
+                    Text("@\(f.username) is listening").font(.brew(15,"ExtraBold"))
+                    Text(f.live.map { "\($0.title) — \($0.artist)" } ?? "Join the session").font(.brew(13)).foregroundStyle(Color.latte).lineLimit(1)
+                }
+                Spacer()
+                Button("Join") { if let r = f.room { together.player = p; together.join(r); Haptics.tap() } }
+                    .font(.brew(14,"ExtraBold")).foregroundStyle(Color.ink).padding(.horizontal,16).padding(.vertical,9).background(Color.rose,in:Capsule()).buttonStyle(.plain)
+            }
+            .padding(14).background(LinearGradient(colors:[Color.rose.opacity(0.28),Color.mocha],startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:20,style:.continuous))
+        }
+        // ---- add a friend ----
+        card {
+            Text("Add a friend").font(.brew(16,"ExtraBold"))
+            HStack(spacing:8) {
+                TextField("Start typing their username",text:$addName).textInputAutocapitalization(.never).autocorrectionDisabled().font(.brew(15))
+                    .padding(10).background(Color.roast.opacity(0.6),in:RoundedRectangle(cornerRadius:12))
+                    .onChange(of:addName) { _, v in Task { await find(v) } }
+                Button("Send") { let n = addName; addName = ""; found = []; Task { await act("/api/social/request",["username":n],ok:"Request sent") } }
+                    .font(.brew(14,"ExtraBold")).foregroundStyle(Color.ink).padding(.horizontal,14).padding(.vertical,10).background(Color.rose,in:Capsule()).buttonStyle(.plain)
+                    .disabled(addName.trimmingCharacters(in:.whitespaces).count < 3 || busy).opacity(addName.trimmingCharacters(in:.whitespaces).count < 3 ? 0.5 : 1)
+            }
+            ForEach(found,id:\.self) { u in
+                Button { if u.friend != true && u.asked != true { addName = ""; found = []; Task { await act("/api/social/request",["username":u.username],ok:"Request sent") } } } label: {
+                    HStack(spacing:10) {
+                        Face(name:u.username,animal:u.animal,size:32)
+                        Text("@" + u.username).font(.brew(15,"Bold"))
+                        Spacer()
+                        Text(u.friend == true ? "Friends" : u.asked == true ? "Asked" : "Add").font(.brew(13,"ExtraBold")).foregroundStyle(u.friend == true || u.asked == true ? Color.faded : Color.rose)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+            if !notice.isEmpty { Text(notice).font(.brew(13)).foregroundStyle(Color.latte) }
+        }
+        if !d.incoming.isEmpty {
+            heading("Requests",d.incoming.count)
+            ForEach(d.incoming) { u in
+                HStack(spacing:12) {
+                    Face(name:u.username,animal:u.animal,size:44,id:u.id,av:u.av)
+                    Text("@" + u.username).font(.brew(15,"Bold"))
+                    Spacer()
+                    Button("Accept") { Task { await act("/api/social/accept",["id":u.id],ok:"You're friends now") } }
+                        .font(.brew(13,"ExtraBold")).foregroundStyle(Color.ink).padding(.horizontal,14).padding(.vertical,8).background(Color.rose,in:Capsule()).buttonStyle(.plain)
+                    Button("Not now") { Task { await act("/api/social/decline",["id":u.id]) } }.font(.brew(13,"Bold")).foregroundStyle(Color.latte).buttonStyle(.plain)
+                }.padding(12).background(Color.mocha.opacity(0.85),in:RoundedRectangle(cornerRadius:18,style:.continuous))
+            }
+        }
+        if !d.outgoing.isEmpty {
+            heading("Waiting for an answer")
+            ForEach(d.outgoing) { u in
+                HStack { Face(name:u.username,animal:u.animal,size:34,id:u.id,av:u.av); Text("@" + u.username).font(.brew(15)); Spacer(); Button("Cancel") { Task { await act("/api/social/cancel",["id":u.id]) } }.font(.brew(13,"Bold")).foregroundStyle(Color.latte).buttonStyle(.plain) }
+                    .padding(.horizontal,12).padding(.vertical,8)
+            }
+        }
+        heading("Friends",d.friends.isEmpty ? nil : d.friends.count)
+        if d.friends.isEmpty { Text("No friends yet. Ask a friend for their Brew username.").font(.brew(14)).foregroundStyle(Color.latte) }
+        ForEach(d.friends) { f in
+            // (build 32) the whole row is one button (no button inside a link, which sometimes swallowed the tap)
+            Button { path.append(f.username) } label: {
+                HStack(spacing:12) {
+                    Face(name:f.username,animal:f.animal,size:46,id:f.id,av:f.av,ring:f.live != nil)
+                    VStack(alignment:.leading,spacing:3) {
+                        HStack(spacing:6) {
+                            Text("@" + f.username).font(.brew(16,"ExtraBold"))
+                            if f.plus == true { Text("PLUS").font(.brew(9,"ExtraBold")).foregroundStyle(Color.ink).padding(.horizontal,5).padding(.vertical,2).background(Color.pale,in:Capsule()) }
+                            if f.streak > 1 { Text("🔥\(f.streak)").font(.brew(12,"Bold")) }
+                        }
+                        if let l = f.live { Text("▶ \(l.title) — \(l.artist)").font(.brew(13,"Bold")).foregroundStyle(Color.rose).lineLimit(1) }
+                        else if !f.bio.isEmpty { Text(f.bio).font(.brew(13)).foregroundStyle(Color.latte).lineLimit(1) }
+                    }
+                    Spacer(minLength:4)
+                    Image(systemName:"chevron.right").font(.system(size:13,weight:.bold)).foregroundStyle(Color.faded)
+                }
+                .padding(12).frame(maxWidth:.infinity,alignment:.leading)
+                .background(Color.mocha.opacity(f.live != nil ? 1 : 0.6),in:RoundedRectangle(cornerRadius:18,style:.continuous))
+                .contentShape(RoundedRectangle(cornerRadius:18,style:.continuous))
+            }.buttonStyle(.plain)
+        }
+        if !d.reacts.isEmpty {
+            heading("Reactions")
+            ForEach(d.reacts.prefix(12)) { r in
+                HStack(spacing:10) { Text(r.e).font(.system(size:22)); VStack(alignment:.leading,spacing:1) { Text("@" + r.username).font(.brew(14,"Bold")); Text("\(r.ti) — \(r.ar)").font(.brew(12.5)).foregroundStyle(Color.latte).lineLimit(1) } }
+            }
+        }
+    }
+
+    // (build 32) listening together, in Brew's look, with what is shared said plainly
+    @ViewBuilder private func togetherCard(_ d:SocialData) -> some View {
+        VStack(alignment:.leading,spacing:12) {
+            HStack(spacing:12) {
+                Image(systemName:"person.2.wave.2.fill").font(.system(size:20,weight:.bold)).foregroundStyle(Color.ink)
+                    .frame(width:44,height:44).background(Color.rose,in:RoundedRectangle(cornerRadius:14,style:.continuous))
+                VStack(alignment:.leading,spacing:2) {
+                    Text(together.id == nil ? "Listen together" : together.host ? "You're hosting" : "You're listening together").font(.brew(18,"ExtraBold"))
+                    Text(together.id == nil ? "Friends hear what you play, at the same moment." : together.host ? "Friends see a Join button on their Brew." : "The host picks, pauses and skips.").font(.brew(13)).foregroundStyle(Color.latte)
+                }
+                Spacer()
+                if together.id != nil {
+                    Button(together.host ? "End" : "Leave") { together.leave(); Task { await load() } }
+                        .font(.brew(13,"ExtraBold")).foregroundStyle(Color.cream).padding(.horizontal,14).padding(.vertical,8).background(Color.cream.opacity(0.12),in:Capsule()).buttonStyle(.plain)
+                }
+            }
+            if together.id == nil {
+                if !together.endedNote.isEmpty { Text(together.endedNote).font(.brew(13)).foregroundStyle(Color.pale) }
+                Button { Task { await together.start(p) } } label: {
+                    Text("Start a session").font(.brew(15,"ExtraBold")).foregroundStyle(Color.ink).frame(maxWidth:.infinity).padding(.vertical,12).background(Color.rose,in:Capsule())
+                }.buttonStyle(.plain)
+                notice("Your music is shared with the friends who join: they hear your songs, and a friend who doesn't have a song gets a temporary copy of it for the session, deleted when it ends.")
+            } else {
+                if !together.song.isEmpty {
+                    HStack(spacing:10) {
+                        Image(systemName:p.playing ? "waveform" : "pause.fill").foregroundStyle(Color.rose).symbolEffect(.variableColor.iterative,isActive:p.playing)
+                        Text(together.song).font(.brew(15,"Bold")).lineLimit(2)
+                    }
+                }
+                if together.host {
+                    notice("🔒 Your music is being shared. The people in this session hear what you play; anyone without a song gets a temporary copy of it, deleted when the session ends.")
+                    if together.otherDevice {
+                        HStack {
+                            Text("You're hosting from another device. What plays here isn't shared.").font(.brew(12.5)).foregroundStyle(Color.latte)
+                            Spacer()
+                            Button("Host from here") { together.hostHere() }.font(.brew(13,"Bold")).buttonStyle(.plain).foregroundStyle(Color.rose)
+                        }
+                    }
+                    if together.alone { Text("Nobody else is here yet. A session ends after 15 minutes alone.").font(.brew(12.5)).foregroundStyle(Color.latte) }
+                    Toggle(isOn:$liveHost.on) {
+                        VStack(alignment:.leading,spacing:2) {
+                            Text("Live sound as backup").font(.brew(14,"Bold"))
+                            Text("Only for songs that can't be shared as a copy.").font(.brew(12)).foregroundStyle(Color.latte)
+                        }
+                    }
+                } else {
+                    notice(together.copy ? "🎧 You don't have this song: you hear the host's copy, shared for this session only."
+                           : together.missing && !together.song.isEmpty ? (live.state == "on" ? "🔊 You hear the host's sound live until their copy is here." : "Getting the host's copy of this song…")
+                           : "You hear your own copy, in sync with the host.")
+                }
+                if together.endsInMin > 0 { Text("This session ends in \(together.endsInMin) min (sessions last 4 hours at most).").font(.brew(12.5)).foregroundStyle(Color.latte) }
+                SessionChat(together:together)
+            }
+        }
+        .padding(16)
+        .background(LinearGradient(colors:[Color.rose.opacity(0.32),Color.mocha.opacity(0.95)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:24,style:.continuous))
+        .overlay(RoundedRectangle(cornerRadius:24,style:.continuous).stroke(Color.rose.opacity(0.35),lineWidth:1))
+    }
+    private func notice(_ t:String) -> some View {
+        Text(t).font(.brew(12.5)).foregroundStyle(Color.cream.opacity(0.85)).padding(10).frame(maxWidth:.infinity,alignment:.leading)
+            .background(Color.roast.opacity(0.45),in:RoundedRectangle(cornerRadius:12,style:.continuous))
     }
 }
 

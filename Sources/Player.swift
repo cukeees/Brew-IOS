@@ -8,6 +8,8 @@ import MediaPlayer
     // Artist photos and album artwork chosen on the web (key → picture id).
     private var artistArt = [String:String]()
     private(set) var catalog = Catalog()
+    /// (build 32) after a picture changed on this iPhone
+    func refreshPictures() { catalog = Catalog(songs,art:artistArt); objectWillChange.send() }
     @Published var name = "Brew"
     @Published var guest = false
     @Published var sample = false
@@ -912,11 +914,11 @@ import MediaPlayer
 @MainActor final class PlaybackProgress: ObservableObject { @Published var time = 0.0 }
 
 extension Player {
-    func createPlaylist(_ text:String, including tracks:[String] = []) async {
+    /// (build 32) returns the new playlist; no longer silently does nothing while something else is busy
+    @discardableResult func createPlaylist(_ text:String, including tracks:[String] = []) async -> Mix? {
         let title = String(text.trimmingCharacters(in:.whitespacesAndNewlines).prefix(120))
-        guard !title.isEmpty, !busy else { return }
-        busy = true
-        defer { busy = false }
+        guard !title.isEmpty else { return nil }
+        if guest || sample { note("Sign in with your own account to make playlists."); return nil }
         do {
             let mix:Mix
             if preview { mix = Mix(id:UUID().uuidString,name:title,ids:tracks) }
@@ -926,6 +928,43 @@ extension Player {
                 mix = try JSONDecoder().decode(Mix.self,from:data)
             }
             mixes.append(mix)
-        } catch { message = error.localizedDescription }
+            Haptics.tap()
+            return mix
+        } catch { message = error.localizedDescription; return nil }
+    }
+    /// (build 32) rename a playlist or change its songs
+    func editPlaylist(_ id:String,name:String? = nil,ids:[String]? = nil) async {
+        guard let i = mixes.firstIndex(where:{ $0.id == id }) else { return }
+        let old = mixes[i]
+        var new = Mix(id:id,name:name ?? old.name,ids:ids ?? old.ids,cover:old.cover)
+        new.coverId = old.coverId
+        mixes[i] = new
+        if preview { return }
+        if own { MyMusic.shared.updateList(id,name:name,ids:ids); return }
+        var body = [String:Any]()
+        if let name { body["name"] = name }
+        if let ids { body["ids"] = ids }
+        do { _ = try await API.call("/api/playlists/" + id,body,method:"PUT") }
+        catch { if let j = mixes.firstIndex(where:{ $0.id == id }) { mixes[j] = old }; message = error.localizedDescription }
+    }
+    func addToPlaylist(_ id:String,_ songs:[String]) async {
+        guard let mix = mixes.first(where:{ $0.id == id }) else { return }
+        let fresh = songs.filter { !mix.ids.contains($0) }
+        guard !fresh.isEmpty else { note("Already in \u{201C}\(mix.name)\u{201D}"); return }
+        await editPlaylist(id,ids:mix.ids + fresh)
+        note("Added to \u{201C}\(mix.name)\u{201D}")
+    }
+    func removeFromPlaylist(_ id:String,_ song:String) async {
+        guard let mix = mixes.first(where:{ $0.id == id }) else { return }
+        await editPlaylist(id,ids:mix.ids.filter { $0 != song })
+    }
+    func deletePlaylist(_ id:String) async {
+        guard let i = mixes.firstIndex(where:{ $0.id == id }) else { return }
+        let old = mixes.remove(at:i)
+        PhonePictures.shared.remove("mix:" + id)
+        if preview { return }
+        if own { MyMusic.shared.deleteList(id); return }
+        do { _ = try await API.call("/api/playlists/" + id,method:"DELETE") }
+        catch { mixes.insert(old,at:min(i,mixes.count)); message = error.localizedDescription }
     }
 }

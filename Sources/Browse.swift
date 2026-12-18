@@ -95,11 +95,8 @@ struct LibraryPage:View {
                     Glyph("plus").frame(width:48,height:48).background(Color.mocha,in:RoundedRectangle(cornerRadius:5))
                     Text("New playlist")
                 }.frame(height:62)
-            }.alert("New playlist",isPresented:$creating) {
-                TextField("Playlist name",text:$title)
-                Button("Cancel",role:.cancel) {}
-                Button("Create") { Task { await p.createPlaylist(title) } }
             }
+            .sheet(isPresented:$creating) { NewPlaylistSheet().environmentObject(p) } // (build 32) a sheet: the old text alert didn't open from the list
         } else if category == "Charts" && !p.sample {
             ChartsPage(detail:$detail)
         } else if category == "Downloads" && !p.guest {

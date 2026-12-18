@@ -36,6 +36,7 @@ enum BrewFiles {
     }
     static func coverURL(_ key:String,large:Bool) -> URL? {
         if let temp = TempSongs.art[key] { return temp } // (build 32) the host's cover while listening together
+        if key.hasPrefix("pic_") { return PhonePictures.url(key,large:large) } // (build 32) a picture chosen on this iPhone
         guard key.hasPrefix("l_") else { return nil }
         let url = folder.appendingPathComponent("covers/" + BrewFiles.safe(key) + (large ? ".jpg" : ".t.jpg"))
         return FileManager.default.fileExists(atPath:url.path) ? url : nil

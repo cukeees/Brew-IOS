@@ -244,14 +244,31 @@ struct Heart: View {
         .accessibilityLabel(liked ? "Unlike" : "Like").sensoryFeedback(.selection,trigger:liked)
     }
 }
+private struct BrewMixKey: EnvironmentKey { static let defaultValue:String? = nil }
+extension EnvironmentValues {
+    /// (build 32) the playlist a song row is shown in, so its menu can take it out again
+    var brewMix:String? { get { self[BrewMixKey.self] } set { self[BrewMixKey.self] = newValue } }
+}
 struct SongMenu: View {
     @EnvironmentObject var p:Player
+    @Environment(\.brewMix) private var inMix
     let song:Song
     @State private var removing = false
+    @State private var newList = false
     var body: some View {
         Menu {
             Button("Play next", systemImage:"text.insert") { p.playNext(song) }
             Button("Add to queue",systemImage:"text.append") { p.append(song); p.note("Added to queue") }
+            // (build 32) playlists on the iPhone
+            if !p.guest && !p.sample && !song.id.hasPrefix("tog:") {
+                Menu {
+                    Button("New playlist…",systemImage:"plus") { newList = true }
+                    ForEach(p.mixes) { m in Button(m.name) { Task { await p.addToPlaylist(m.id,[song.id]) } } }
+                } label: { Label("Add to playlist",systemImage:"text.badge.plus") }
+                if let inMix, let m = p.mixes.first(where:{ $0.id == inMix }) {
+                    Button("Remove from this playlist",systemImage:"minus.circle") { Task { await p.removeFromPlaylist(m.id,song.id) } }
+                }
+            }
             if MyMusic.isLocal(song.id) {
                 Button("Remove from Brew",systemImage:"trash",role:.destructive) { removing = true }
             } else if !p.guest && Downloads.shared.has(song.id) {
@@ -264,6 +281,7 @@ struct SongMenu: View {
                 Button("Make this the main version",systemImage:"checkmark.circle") { p.makeMain(song) }
             }
         } label: { Glyph("more").frame(width:44,height:44).contentShape(Rectangle()) }.accessibilityLabel("More for "+song.title)
+        .sheet(isPresented:$newList) { NewPlaylistSheet(including:[song.id]).environmentObject(p) }
         .confirmationDialog("Remove \u{201C}\(song.title)\u{201D} from Brew?",isPresented:$removing,titleVisibility:.visible) {
             Button("Remove",role:.destructive) { p.removeOwn([song.id]) }
         } message: { Text("Only Brew's copy on this iPhone goes. The original file in the Files app stays.") }

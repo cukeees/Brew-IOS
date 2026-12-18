@@ -180,6 +180,13 @@ import CryptoKit
         saved.dirty.insert("pl:" + id); store(); soon()
         return Mix(id:id,name:name,ids:ids)
     }
+    func updateList(_ id:String,name:String?,ids:[String]?) { // (build 32)
+        guard let i = saved.lists.firstIndex(where:{ $0.id == id }) else { return }
+        if let name { saved.lists[i].name = name }
+        if let ids { saved.lists[i].fps = ids.compactMap { fp(of:$0) } }
+        saved.lists[i].at = MyMusic.now
+        saved.dirty.insert("pl:" + id); store(); soon()
+    }
     func deleteList(_ id:String) {
         saved.lists.removeAll { $0.id == id }
         saved.gone[id] = MyMusic.now

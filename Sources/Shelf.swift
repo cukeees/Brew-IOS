@@ -6,6 +6,9 @@ enum BrewTab: String, CaseIterable {
 
 struct Shelf: View {
     @EnvironmentObject var p:Player
+    @ObservedObject private var pics = PhonePictures.shared // (build 32)
+    @State private var renaming:Mix?
+    @State private var deleting:Mix?
     @SceneStorage("brewTab") private var tab = BrewTab.home // (6.4) kept when a new look redraws the app
     @State private var category = "Playlists"
     @State private var detail:CollectionCard?
@@ -39,6 +42,8 @@ struct Shelf: View {
             // the playlist's own picture (uploaded on the PC or the web) instead of its first song's cover
             var face = songs.first
             if let art = mix.picture, !art.isEmpty { face?.cover = art }
+            // (build 32) a picture chosen on this iPhone, even before the playlist has songs
+            if let mine = pics.map["mix:" + mix.id] { face = face.map { $0.pictured(mine) } ?? Song.picture(mine,title:mix.name) }
             return CollectionCard(id:"mix:"+mix.id,name:mix.name,subtitle:"Playlist · "+CollectionCard.count(songs.count),tracks:songs,face:face)
         }
     }
@@ -222,7 +227,6 @@ struct Shelf: View {
             Text(tab == .home ? greeting : tab == .upload && p.own ? "Your music" : tab.rawValue.capitalized).font(.brew(28,"ExtraBold")).tracking(-0.55).lineLimit(1).minimumScaleFactor(0.7)
             Spacer()
             if tab == .home || tab == .library {
-                BearPick()
                 Button { tab = .settings } label: {
                     Text(String(p.name.prefix(1)).uppercased()).font(.brew(16,"ExtraBold")).foregroundStyle(Color.pale)
                         .frame(width:36,height:36).background(Color.mocha,in:Circle())
@@ -441,8 +445,18 @@ struct Shelf: View {
                     HStack {
                         Button { p.begin(queue,at:0,from:card.name) } label: { Glyph("play").foregroundStyle(Color.ink).frame(width:44,height:44).background(Color.rose,in:Circle()) }.accessibilityLabel("Play")
                         Button { p.begin(queue,at:0,from:card.name,shuffle:true) } label: { Glyph("shuffle").frame(width:44,height:44) }.accessibilityLabel("Shuffle")
-                        if !p.guest && (!p.own || p.hasCloud) { DownloadButton(tracks:card.tracks) }
-                    }.disabled(card.tracks.isEmpty)
+                        if !p.guest && (!p.own || p.hasCloud) { DownloadButton(tracks:card.tracks).disabled(card.tracks.isEmpty) }
+                        // (build 32) pictures, renaming and deleting, on the iPhone too
+                        if !p.guest && !p.sample && (card.id.hasPrefix("mix:") || artist) {
+                            PictureButton(card:card.id,name:card.name)
+                        }
+                        if !p.guest && !p.sample, card.id.hasPrefix("mix:"), let mix = p.mixes.first(where:{ "mix:" + $0.id == card.id }) {
+                            Menu {
+                                Button("Rename",systemImage:"pencil") { renaming = mix }
+                                Button("Delete playlist",systemImage:"trash",role:.destructive) { deleting = mix }
+                            } label: { Glyph("more").frame(width:44,height:44).contentShape(Rectangle()) }.accessibilityLabel("More for this playlist")
+                        }
+                    }
                 }
             }
             if artist {
@@ -467,9 +481,17 @@ struct Shelf: View {
                     }
                 }
             } else {
+                if card.tracks.isEmpty && card.id.hasPrefix("mix:") {
+                    Text("No songs yet. Tap ••• next to any song and choose Add to playlist.").font(.brew(14)).foregroundStyle(Color.latte).padding(.top,8)
+                }
                 SongRows(tracks:card.tracks,label:card.name,entrance:true,numbered:card.id.hasPrefix("album:"))
+                    .environment(\.brewMix,card.id.hasPrefix("mix:") ? String(card.id.dropFirst(4)) : nil)
             }
         }
+        .sheet(item:$renaming) { m in RenamePlaylistSheet(id:m.id,name:m.name).environmentObject(p) }
+        .confirmationDialog("Delete \u{201C}\(deleting?.name ?? "")\u{201D}?",isPresented:Binding(get:{ deleting != nil },set:{ if !$0 { deleting = nil } }),titleVisibility:.visible) {
+            Button("Delete playlist",role:.destructive) { if let m = deleting { detail = nil; Task { await p.deletePlaylist(m.id) } } }
+        } message: { Text("The songs stay in your library.") }
     }
     var upload:some View {
         VStack(spacing:16) {

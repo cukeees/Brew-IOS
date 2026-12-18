@@ -301,7 +301,7 @@ struct Catalog {
         }
         for (key, tracks) in byArtist {
             var card = CollectionCard(id:"artist:"+key, name:names[key] ?? key, subtitle:CollectionCard.count(tracks.count), tracks:tracks)
-            if let pic = art[key], let lead = tracks.first {
+            if let pic = PhonePictures.key("artist:" + key) ?? art[key], let lead = tracks.first { // (build 32) a picture chosen on this iPhone first
                 card.face = lead.pictured(pic)
             } else {
                 card.face = tracks.first { $0.cover != nil }
