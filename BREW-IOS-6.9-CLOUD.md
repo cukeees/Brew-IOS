@@ -34,6 +34,16 @@ Written without a Mac: **not compiled yet**. Run the "Brew iPhone preview" workf
 5. Sign out: Library → Downloads of the next account is empty.
 6. A free account without cloud: no "Your cloud" in Settings, no Downloads tab.
 
+## Build 29 (18 December 2026)
+
+- Live sound is sent and asked for at 256 kbit/s stereo Opus (was lower), in `LiveSound.swift`.
+- Compiles and launches in the simulator on GitHub: branch `claude/build27-live-sound`, workflow "Brew iPhone preview",
+  run 50200831348. Nothing on `main`, no TestFlight upload.
+- Never run on a real phone: sound, lock screen, AirPods, hosting and how it copes with a song change every few
+  seconds are all unheard.
+- Chat in the session is not in the iPhone app yet (the phone site has it). Reactions still work.
+- To test against staging, set `BrewServer` in `project.yml` to `https://cukees-staging.saltysimonx.workers.dev`.
+
 ## Build 27 (18 December 2026): live sound with the native WebRTC library (replaces build 26's web view)
 
 New: `Sources/LiveAudio.swift` (Brew's own sound device for WebRTC + the audio tap on songs), `Sources/LiveSound.swift`
