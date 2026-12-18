@@ -149,6 +149,7 @@ struct FriendsScreen:View {
                                     }
                                 }
                             }
+                            SessionChat(together:together) // (build 30) chat between the people in the session
                         } else {
                             Button("Start a session") { Task { await together.start(p) } }
                             Text("Join a friend's session and you hear what they play: your own copy if you have the song, their sound live if you don't.").font(.brew(12.5)).foregroundStyle(Color.latte)
@@ -325,6 +326,37 @@ struct ProfileScreen:View {
     @Published var otherDevice = false
     private var take = false
     private var n = 0
+    /// (build 30) the session's chat: what cukees.com has, then my own lines that are still on their way
+    struct ChatLine:Identifiable,Equatable { let id:String; let mine:Bool; let username:String; let text:String; let pending:Bool }
+    @Published var chat:[ChatLine] = []
+    private var waiting:[(at:Date,text:String)] = []
+    private var served:[[String:Any]] = []
+    private var myId = 0
+    /// Sends one line. Returns what went wrong, or nil.
+    func say(_ text:String) async -> String? {
+        guard let rid = id else { return nil }
+        let t = String(text.prefix(240))
+        waiting.append((at:Date(),text:t)); showChat(served)
+        do { _ = try await API.call("/api/together/\(rid)/chat",["text":t]); await tick(); return nil }
+        catch { waiting.removeAll { $0.text == t }; showChat(served); return error.localizedDescription }
+    }
+    private func showChat(_ lines:[[String:Any]]) {
+        served = lines
+        var out:[ChatLine] = []
+        for c in lines {
+            guard let text = c["text"] as? String else { continue }
+            let uid = (c["id"] as? NSNumber)?.intValue ?? 0
+            let at = (c["at"] as? NSNumber)?.doubleValue ?? 0
+            out.append(ChatLine(id:"\(Int(at)):\(uid):\(out.count)",mine:myId != 0 && uid == myId,username:c["username"] as? String ?? "",text:text,pending:false))
+        }
+        let now = Date()
+        waiting.removeAll { w in now.timeIntervalSince(w.at) > 8 || out.contains { $0.mine && $0.text == w.text } }
+        for (i,w) in waiting.enumerated() {
+            out.append(ChatLine(id:"w\(Int(w.at.timeIntervalSince1970 * 1000)):\(i)",mine:true,username:"",text:w.text,pending:true))
+        }
+        if out != chat { chat = out }
+    }
+    private func clearChat() { chat = []; waiting = []; served = [] }
     /// this app's own id, so cukees.com can tell my devices apart
     static let device:String = { let c = Array("abcdefghijklmnopqrstuvwxyz0123456789"); return String((0..<16).map { _ in c[Int.random(in:0..<c.count)] }) }()
     /// "Host from here": this iPhone takes over from my other device
@@ -347,7 +379,7 @@ struct ProfileScreen:View {
         join(rid)
     }
     private func begin(_ rid:String,host:Bool) {
-        timer?.invalidate(); id = rid; self.host = host; sent = nil; lastKey = ""; otherDevice = false; take = false
+        timer?.invalidate(); id = rid; self.host = host; sent = nil; lastKey = ""; otherDevice = false; take = false; clearChat()
         LiveHost.shared.player = player
         timer = Timer.scheduledTimer(withTimeInterval:host ? 1.5 : 2.5,repeats:true) { [weak self] _ in Task { @MainActor in await self?.tick() } }
         Task { await tick() }
@@ -355,6 +387,7 @@ struct ProfileScreen:View {
     func leave() {
         if let rid = id { Task { _ = try? await API.call("/api/together/\(rid)/leave",[:]) } }
         timer?.invalidate(); timer = nil; id = nil; song = ""; missing = false; hostLive = false; otherDevice = false
+        clearChat()
         LiveSound.shared.stop(); LiveHost.shared.stop(tell:false) // the session ends anyway
     }
     private func tick() async {
@@ -380,6 +413,8 @@ struct ProfileScreen:View {
             } else { song = ""; missing = false }
             // (build 26) live sound: without the song on this phone, hear the host's sound instead of silence
             guard id == rid else { return }
+            if let me = (j["me"] as? NSNumber)?.intValue { myId = me }
+            showChat(j["chat"] as? [[String:Any]] ?? [])
             let live = j["live"] as? String
             hostLive = live != nil
             LiveSound.shared.sync(room:rid,live:live,want:!host && missing && !song.isEmpty)
@@ -388,7 +423,7 @@ struct ProfileScreen:View {
             if !otherDevice { otherDevice = true; LiveHost.shared.stop(tell:false) } // another of my devices hosts: just look
         } catch {
             let code = (error as NSError).code
-            if code == 404 || code == 403 { timer?.invalidate(); timer = nil; id = nil; song = ""; missing = false; hostLive = false; LiveSound.shared.stop(); LiveHost.shared.stop(tell:false) }
+            if code == 404 || code == 403 { timer?.invalidate(); timer = nil; id = nil; song = ""; missing = false; hostLive = false; clearChat(); LiveSound.shared.stop(); LiveHost.shared.stop(tell:false) }
         }
     }
     private func follow(_ p:Player,_ s:[String:Any],_ title:String,_ artist:String,now:Double) {
