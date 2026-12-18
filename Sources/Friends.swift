@@ -69,6 +69,7 @@ struct FriendsScreen:View {
     @EnvironmentObject var p:Player
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var together = Together.shared
+    @ObservedObject private var net = Net.shared
     @ObservedObject private var live = LiveSound.shared
     @ObservedObject private var liveHost = LiveHost.shared
     @State private var data:SocialData?
@@ -91,6 +92,7 @@ struct FriendsScreen:View {
     var body:some View {
         NavigationStack {
             List {
+                if !net.online { Section { OfflineNote(text:"Friends and listening together need the internet.") } } // (build 31)
                 if let d = data {
                     Section {
                         HStack(spacing:12) {
@@ -121,10 +123,13 @@ struct FriendsScreen:View {
                         if together.id != nil {
                             HStack { Text(together.host ? "You're hosting." : "You're listening together."); Spacer(); Button(together.host ? "End" : "Leave",role:.destructive) { together.leave() } }
                             if !together.song.isEmpty { Text(together.song).font(.brew(15)) }
+                            if together.alone { Text("Nobody else is here yet. A session ends after 15 minutes alone.").font(.brew(12.5)).foregroundStyle(Color.latte) }
+                            if together.endsInMin > 0 { Text("This session ends in \(together.endsInMin) min (sessions last 4 hours at most).").font(.brew(12.5)).foregroundStyle(Color.latte) }
                             if !together.host && together.missing && !together.song.isEmpty {
                                 // (build 26) no copy of this song on the phone: the host's sound, live
                                 Text(live.state == "on" ? "🔊 You don't have this song, so you hear the host's sound live."
                                      : live.state == "full" ? "You don't have this song, and the session's live sound is full right now."
+                                     : together.asking ? "You don't have this song. Asking the host for their sound…"
                                      : !together.hostLive ? "You don't have this song. The host isn't sending live sound, so you follow along without sound."
                                      : live.state == "retry" ? "Live sound dropped. Connecting again…"
                                      : "Connecting to the host's sound…")
@@ -142,6 +147,7 @@ struct FriendsScreen:View {
                                     VStack(alignment:.leading,spacing:2) {
                                         Text("Live sound")
                                         Text(!liveHost.on ? "Off: friends need their own copy of the song."
+                                             : liveHost.state == "idle" || liveHost.state.isEmpty ? "Starts when a friend without the song joins."
                                              : liveHost.state == "on" ? "🔊 Friends without the song hear yours live."
                                              : liveHost.state == "no" ? "Live sound isn't available right now."
                                              : liveHost.state == "retry" ? "Live sound dropped. Connecting again…"
@@ -151,6 +157,7 @@ struct FriendsScreen:View {
                             }
                             SessionChat(together:together) // (build 30) chat between the people in the session
                         } else {
+                            if !together.endedNote.isEmpty { Text(together.endedNote).font(.brew(12.5)).foregroundStyle(Color.latte) }
                             Button("Start a session") { Task { await together.start(p) } }
                             Text("Join a friend's session and you hear what they play: your own copy if you have the song, their sound live if you don't.").font(.brew(12.5)).foregroundStyle(Color.latte)
                         }
@@ -217,6 +224,7 @@ struct FriendsScreen:View {
 }
 
 struct ProfileScreen:View {
+    @ObservedObject private var net = Net.shared
     let username:String
     @EnvironmentObject var p:Player
     @State private var data:ProfileData?
@@ -236,6 +244,7 @@ struct ProfileScreen:View {
     }
     var body:some View {
         List {
+            if !net.online { Section { OfflineNote(text:"Profiles need the internet.") } } // (build 31)
             if let d = data {
                 Section {
                     HStack(spacing:14) {
@@ -326,6 +335,16 @@ struct ProfileScreen:View {
     @Published var otherDevice = false
     private var take = false
     private var n = 0
+    /// (build 31) the server has live sound on: a guest without the song then asks for the host's sound with each check
+    private var canLive = false
+    /// (build 31) why the last session ended, when the server said (4 hours, or 15 minutes alone)
+    @Published var endedNote = ""
+    /// (build 31) minutes left before the 4-hour limit, when under 10; for the host also: nobody else is here yet
+    @Published var endsInMin = 0
+    @Published var alone = false
+    /// (build 31) asked the host for their sound less than 20 seconds ago and it hasn't started yet
+    @Published var asking = false
+    private var needSince:Date?
     /// (build 30) the session's chat: what cukees.com has, then my own lines that are still on their way
     struct ChatLine:Identifiable,Equatable { let id:String; let mine:Bool; let username:String; let text:String; let pending:Bool }
     @Published var chat:[ChatLine] = []
@@ -379,7 +398,7 @@ struct ProfileScreen:View {
         join(rid)
     }
     private func begin(_ rid:String,host:Bool) {
-        timer?.invalidate(); id = rid; self.host = host; sent = nil; lastKey = ""; otherDevice = false; take = false; clearChat()
+        timer?.invalidate(); id = rid; self.host = host; sent = nil; lastKey = ""; otherDevice = false; take = false; endedNote = ""; alone = false; endsInMin = 0; clearChat()
         LiveHost.shared.player = player
         timer = Timer.scheduledTimer(withTimeInterval:host ? 1.5 : 2.5,repeats:true) { [weak self] _ in Task { @MainActor in await self?.tick() } }
         Task { await tick() }
@@ -405,8 +424,11 @@ struct ProfileScreen:View {
                     let t = take; take = false
                     data = try await API.call("/api/together/\(rid)",["song":value,"n":n,"dev":Together.device,"take":t]); sent = s; sentAt = Date() } // n only goes up: a late message can't bring an old song back
                 else { data = try await API.call("/api/together/\(rid)") }
-            } else { data = try await API.call("/api/together/\(rid)") }
+            } else { data = try await API.call("/api/together/\(rid)" + (canLive && missing && !song.isEmpty ? "?need=1" : "")) }
             guard let j = try JSONSerialization.jsonObject(with:data) as? [String:Any] else { return }
+            canLive = j["canLive"] as? Bool ?? false
+            alone = host && (j["alone"] as? Bool ?? false)
+            if let ends = (j["endsAt"] as? NSNumber)?.doubleValue, let now = (j["now"] as? NSNumber)?.doubleValue, ends - now < 10 * 60e3 { endsInMin = max(1,Int(((ends - now) / 60e3).rounded())) } else { endsInMin = 0 }
             if let s = j["song"] as? [String:Any], let t = s["title"] as? String, let a = s["artist"] as? String {
                 song = "\(t) — \(a)"
                 if !host { follow(p,s,t,a,now:j["now"] as? Double ?? Date().timeIntervalSince1970 * 1000) }
@@ -417,13 +439,20 @@ struct ProfileScreen:View {
             showChat(j["chat"] as? [[String:Any]] ?? [])
             let live = j["live"] as? String
             hostLive = live != nil
+            let needing = !host && canLive && missing && !song.isEmpty
+            if needing { if needSince == nil { needSince = Date() } } else { needSince = nil }
+            asking = needing && live == nil && Date().timeIntervalSince(needSince ?? Date()) < 20
             LiveSound.shared.sync(room:rid,live:live,want:!host && missing && !song.isEmpty)
-            if host { LiveHost.shared.sync(room:rid,canLive:(j["canLive"] as? Bool ?? false) && !otherDevice) } // (build 27) friends hear this iPhone
+            if host { LiveHost.shared.sync(room:rid,canLive:(j["canLive"] as? Bool ?? false) && !otherDevice,need:j["needLive"] as? Bool ?? false) } // (build 27) friends hear this iPhone; (build 31) only while one needs it
         } catch let e as NSError where e.code == 409 && host {
             if !otherDevice { otherDevice = true; LiveHost.shared.stop(tell:false) } // another of my devices hosts: just look
         } catch {
             let code = (error as NSError).code
-            if code == 404 || code == 403 { timer?.invalidate(); timer = nil; id = nil; song = ""; missing = false; hostLive = false; clearChat(); LiveSound.shared.stop(); LiveHost.shared.stop(tell:false) }
+            if code == 404 || code == 403 {
+                let said = error.localizedDescription
+                endedNote = said.contains("4 hours") || said.contains("15 minutes") ? said : ""
+                timer?.invalidate(); timer = nil; id = nil; song = ""; missing = false; hostLive = false; alone = false; endsInMin = 0; clearChat(); LiveSound.shared.stop(); LiveHost.shared.stop(tell:false)
+            }
         }
     }
     private func follow(_ p:Player,_ s:[String:Any],_ title:String,_ artist:String,now:Double) {

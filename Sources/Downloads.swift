@@ -298,17 +298,18 @@ struct DownloadsPage:View {
 struct OfflineBanner:View {
     @EnvironmentObject private var p:Player
     @ObservedObject private var dl = Downloads.shared
+    @ObservedObject private var net = Net.shared
     var body:some View {
-        if dl.offline {
+        if dl.offline || !net.online {
             HStack(spacing:10) {
                 Image(systemName:"wifi.slash").font(.system(size:15,weight:.bold)).foregroundStyle(Color.pale)
                 VStack(alignment:.leading,spacing:2) {
                     Text("You're offline").font(.brew(14,"ExtraBold"))
-                    Text(dl.count > 0 ? "Your \(dl.count) downloaded songs still play." : "Download songs to play them without internet.")
+                    Text(p.own ? "Your songs on this iPhone still play." : dl.count > 0 ? "Your \(dl.count) downloaded songs still play." : "Download songs to play them without internet.")
                         .font(.brew(12.5)).foregroundStyle(Color.latte)
                 }
                 Spacer(minLength:0)
-                if dl.count > 0 {
+                if !p.own && dl.count > 0 {
                     Button("Play") { p.begin(p.songs.filter { dl.has($0.id) },at:0,from:"Downloads",shuffle:true) }
                         .font(.brew(13,"ExtraBold")).foregroundStyle(Color.ink)
                         .padding(.horizontal,14).padding(.vertical,8).background(Color.rose,in:Capsule())

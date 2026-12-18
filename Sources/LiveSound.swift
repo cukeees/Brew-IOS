@@ -17,9 +17,26 @@ enum LiveRTC {
         RTCInitializeSSL()
         return RTCPeerConnectionFactory(encoderFactory:nil,decoderFactory:nil,audioDevice:BrewAudioDevice.shared)
     }()
-    static func config() -> RTCConfiguration {
+    /// (build 31) relay addresses from cukees.com (Cloudflare TURN), so live sound gets through work and school Wi-Fi that
+    /// blocks WebRTC's direct way. Asked once per session and kept for 3 hours (they are good for 6).
+    private static var iceKeep:(at:Date,servers:[RTCIceServer])?
+    static func config(room rid:String) async -> RTCConfiguration {
+        if iceKeep == nil || Date().timeIntervalSince(iceKeep!.at) > 3 * 3600 {
+            if let d = try? await API.call("/api/together/\(rid)/rtc",["op":"ice"]),
+               let j = try? JSONSerialization.jsonObject(with:d) as? [String:Any], let list = j["iceServers"] as? [[String:Any]] {
+                let servers:[RTCIceServer] = list.compactMap { e in
+                    let urls = (e["urls"] as? [String]) ?? ((e["urls"] as? String).map { [$0] } ?? [])
+                    guard !urls.isEmpty else { return nil }
+                    return RTCIceServer(urlStrings:urls,username:e["username"] as? String,credential:e["credential"] as? String)
+                }
+                if !servers.isEmpty { iceKeep = (Date(),servers) }
+            }
+        }
+        return config(iceKeep?.servers)
+    }
+    static func config(_ servers:[RTCIceServer]? = nil) -> RTCConfiguration {
         let c = RTCConfiguration()
-        c.iceServers = [RTCIceServer(urlStrings:["stun:stun.cloudflare.com:3478"])]
+        c.iceServers = servers ?? [RTCIceServer(urlStrings:["stun:stun.cloudflare.com:3478"])]
         c.sdpSemantics = .unifiedPlan
         c.bundlePolicy = .maxBundle
         c.continualGatheringPolicy = .gatherOnce
@@ -118,7 +135,9 @@ final class LiveWatch:NSObject,RTCPeerConnectionDelegate {
                 else if s == .failed || s == .closed { self.failed() }
             }
         }
-        guard let conn = LiveRTC.factory.peerConnection(with:LiveRTC.config(),constraints:LiveRTC.none,delegate:w) else { failed(); return }
+        let cfg = await LiveRTC.config(room:rid)
+        guard room == rid, key == live else { return }
+        guard let conn = LiveRTC.factory.peerConnection(with:cfg,constraints:LiveRTC.none,delegate:w) else { failed(); return }
         pc = conn; watch = w
         do {
             let got = try await API.call("/api/together/\(rid)/rtc",["op":"listen"])
@@ -156,9 +175,11 @@ final class LiveWatch:NSObject,RTCPeerConnectionDelegate {
     private var busy = false, fails = 0
     private var waitUntil = Date.distantPast
 
-    /// Called on every check while hosting. `canLive`: the server has live sound switched on.
-    func sync(room rid:String,canLive:Bool) {
+    /// Called on every check while hosting. `canLive`: the server has live sound switched on. `need` (build 31): a friend
+    /// without the song is listening right now. Sound is only sent then: nothing is sent to nobody.
+    func sync(room rid:String,canLive:Bool,need:Bool) {
         guard on, canLive else { if pc != nil { stop(tell:true) }; if !canLive { state = "no" }; return }
+        guard need else { if pc != nil && !busy { stop(tell:true) }; if state != "no" { state = "idle" }; return }
         if busy || Date() < waitUntil { return }
         if room == rid && pc != nil && (state == "on" || state == "wait") { return }
         Task { await publish(rid) }
@@ -188,7 +209,9 @@ final class LiveWatch:NSObject,RTCPeerConnectionDelegate {
                 else if s == .failed || s == .closed { self.failed() }
             }
         }
-        guard let conn = LiveRTC.factory.peerConnection(with:LiveRTC.config(),constraints:LiveRTC.none,delegate:w) else { failed(); return }
+        let cfg = await LiveRTC.config(room:rid)
+        guard room == rid else { return }
+        guard let conn = LiveRTC.factory.peerConnection(with:cfg,constraints:LiveRTC.none,delegate:w) else { failed(); return }
         pc = conn; watch = w
         let source = LiveRTC.factory.audioSource(with:LiveRTC.music)
         let t = LiveRTC.factory.audioTrack(with:source,trackId:"brew")
@@ -209,7 +232,10 @@ final class LiveWatch:NSObject,RTCPeerConnectionDelegate {
             do { try await LiveRTC.setRemote(conn,.answer,LiveRTC.hifi(ans)) } catch { try await LiveRTC.setRemote(conn,.answer,ans) }
         } catch {
             guard room == rid else { return }
-            if (error as NSError).code == 503 { stop(tell:false); state = "no" } else { failed() }
+            let code = (error as NSError).code
+            if code == 503 { stop(tell:false); state = "no" }
+            else if code == 409 { pc?.close(); pc = nil; watch = nil; track = nil; LiveTap.on = false; state = "idle" } // nobody needs it after all
+            else { failed() }
         }
     }
 }

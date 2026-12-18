@@ -34,6 +34,7 @@ struct ChartsPage:View {
 
     var body:some View {
         VStack(alignment:.leading,spacing:0) {
+            OfflineNote(text:"Charts come from cukees.com, so new plays show up once you're back online.").padding(.bottom,12) // (build 31)
             if !p.preview && !p.visitor { FriendsLink() } // (6.7) friends and their charts replace the community chart
             if p.own { SectionTitle(title:"All time") } else { ranges }
             if let data {
