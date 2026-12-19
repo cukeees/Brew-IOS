@@ -311,9 +311,7 @@ struct OfflineBanner:View {
                 }
                 Spacer(minLength:0)
                 if !p.own && dl.count > 0 {
-                    Button("Play") { p.begin(p.songs.filter { dl.has($0.id) },at:0,from:"Downloads",shuffle:true) }
-                        .font(.brew(13,"ExtraBold")).foregroundStyle(Color.ink)
-                        .padding(.horizontal,14).padding(.vertical,8).background(Color.rose,in:Capsule())
+                    Button { p.begin(p.songs.filter { dl.has($0.id) },at:0,from:"Downloads",shuffle:true) } label: { Text("Play").font(.brew(13,"ExtraBold")).foregroundStyle(Color.ink).padding(.horizontal,14).padding(.vertical,8).background(Color.rose,in:Capsule()) }
                 }
             }.padding(12).background(Color.mocha,in:RoundedRectangle(cornerRadius:14)).padding(.bottom,14)
             .transition(.opacity.combined(with:.move(edge:.top)))

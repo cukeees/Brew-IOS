@@ -429,9 +429,7 @@ struct LyricView: View {
                 }
                 .overlay(alignment:.bottom) {
                     if !following, active != nil {
-                        Button("Back to the song") { following = true }
-                            .font(.brew(14,"Bold")).padding(.horizontal,18).padding(.vertical,11)
-                            .foregroundStyle(Color.ink).background(Color.rose,in:Capsule()).shadow(radius:8)
+                        Button { following = true } label: { Text("Back to the song").font(.brew(14,"Bold")).padding(.horizontal,18).padding(.vertical,11).foregroundStyle(Color.ink).background(Color.rose,in:Capsule()).shadow(radius:8) }
                     }
                 }
             }

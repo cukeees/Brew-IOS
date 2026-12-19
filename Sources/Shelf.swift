@@ -114,6 +114,7 @@ struct Shelf: View {
             .onChange(of: p.friendsOpen) { if p.friendsOpen { p.friendsOpen = false; detail = nil; tab = .friends } } // (build 34) "Friends" anywhere goes to the tab
             .sheet(isPresented: $p.sessionOpen) { SessionSheet().environmentObject(p) }
             .sheet(isPresented: $p.wifiOpen) { WiFiReceiveSheet().environmentObject(p) } // (build 39)
+            .sheet(isPresented: $p.recapOpen) { BrewRecap(year: RecapShortcut.year).environmentObject(p) } // (build 44)
     }
 
     private var animatedShelf: some View {
@@ -330,11 +331,12 @@ struct Shelf: View {
         }
         // (build 43) Charts and the recap were there but hard to find (last chip in Library, a line in Settings)
         if !p.sample && !p.guest && !p.visitor && !p.preview {
-            HStack(spacing:10) {
-                Button { category = "Charts"; tab = .library } label: { HomeShortcut(icon:"chart.bar.fill",title:"Charts",detail:"Your top songs and artists") }
-                    .buttonStyle(BrewPress())
-                RecapDoor()
-            }
+            // (build 44) the same size and shape as the tiles under them
+            HStack(spacing:8) {
+                Button { category = "Charts"; tab = .library } label: { HomeShortcut(icon:"chart.bar.fill",title:"Charts",detail:"Your top songs") }
+                Button { p.recapOpen = true } label: { HomeShortcut(icon:"sparkles",title:"Brew Recap",detail:"Your month and year") }
+            }.padding(.bottom,8)
+        }
         }
         if p.own && !p.songs.isEmpty {
             GetStarted { step in

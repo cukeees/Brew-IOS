@@ -84,7 +84,7 @@ struct CommunityCharts: View {
                 ScrollView(.horizontal,showsIndicators:false) {
                     HStack {
                         ForEach(people) { person in
-                            Button("@"+person.name) { Task { await choose(person) } }.padding(6)
+                            Button { Task { await choose(person) } } label: { Text("@"+person.name).padding(6) }
                         }
                         if more { Button("More") { Task { await load(after:people.last?.id ?? 0) } } }
                     }

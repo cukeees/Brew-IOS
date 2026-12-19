@@ -42,9 +42,7 @@ struct ChartsPage:View {
             } else if let errorText {
                 VStack(spacing:12) {
                     Text(errorText).multilineTextAlignment(.center).foregroundStyle(Color.latte)
-                    Button("Try again") { Task { await load() } }
-                        .font(.brew(15,"ExtraBold")).foregroundStyle(Color.ink)
-                        .padding(.horizontal,20).padding(.vertical,11).background(Color.rose,in:Capsule())
+                    Button { Task { await load() } } label: { Text("Try again").font(.brew(15,"ExtraBold")).foregroundStyle(Color.ink).padding(.horizontal,20).padding(.vertical,11).background(Color.rose,in:Capsule()) }
                 }.frame(maxWidth:.infinity).padding(.top,40)
             } else {
                 ProgressView().frame(maxWidth:.infinity).padding(60)

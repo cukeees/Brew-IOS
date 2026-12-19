@@ -14,8 +14,7 @@ struct QueuePage:View {
                             HStack {
                                 heading("Up next")
                                 Spacer()
-                                Button("Clear") { withAnimation(.snappy(duration:0.25)) { p.clearUpcoming() } }
-                                    .font(.brew(13,"Bold")).foregroundStyle(Color.pale).padding(.top,6)
+                                Button { withAnimation(.snappy(duration:0.25)) { p.clearUpcoming() } } label: { Text("Clear").font(.brew(13,"Bold")).foregroundStyle(Color.pale).padding(.top,6) }
                             }
                         }
                         if i > p.index {

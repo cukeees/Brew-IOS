@@ -53,10 +53,10 @@ struct WrappedBanner:View {
     let hide:()->Void
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var floating = false
-    @State private var recap = false
+    @EnvironmentObject private var p:Player
     var body:some View {
         HStack(spacing:0) {
-            Button { recap = true } label: {
+            Button { p.recapOpen = true } label: {
                 HStack(spacing:12) {
                     BrewArt.image("cup").resizable().scaledToFit().frame(width:46,height:46)
                         .shadow(color:.black.opacity(0.2),radius:4,y:6)
@@ -67,14 +67,13 @@ struct WrappedBanner:View {
                         Text(verbatim:"your \(year) in Brew").font(.custom("BagelFatOne-Regular",size:22)).lineLimit(1).minimumScaleFactor(0.7)
                         Text("top songs, favorite artist and a picture to share").font(.brew(13.5)).opacity(0.8).fixedSize(horizontal:false,vertical:true)
                     }.multilineTextAlignment(.leading)
-                }.frame(maxWidth:.infinity,alignment:.leading)
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,16).contentShape(Rectangle())
             }
-            .sheet(isPresented:$recap) { BrewRecap(year:year) }
             Button(action:hide) {
                 Image(systemName:"xmark").font(.system(size:11,weight:.bold)).frame(width:26,height:26)
                     .background(Color.ink.opacity(0.13),in:Circle()).frame(width:42,height:44)
             }.accessibilityLabel("Hide Wrapped")
-        }.foregroundStyle(Color.ink).padding(.leading,16).padding(.vertical,16)
+        }.foregroundStyle(Color.ink).padding(.leading,16)
         .background {
             ZStack {
                 LinearGradient(colors:[Color(brew:0xff8fc0),Color(brew:0xffb3d4),Color(brew:0xe8c39a)],startPoint:.topLeading,endPoint:.bottomTrailing)

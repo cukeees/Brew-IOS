@@ -479,6 +479,7 @@ import MediaPlayer
     @Published var friendsOpen = false
     @Published var sessionOpen = false
     /// (build 39) "Copy from computer" is shown from the top of the app, so it stays open whatever the page under it does
+    @Published var recapOpen = false // (build 44) the recap opens from one place (Shelf), whoever asks
     @Published var wifiOpen = false
     func begin(_ tracks:[Song], at i:Int, from label:String, shuffle:Bool = false, position:Double = 0) {
         guard tracks.indices.contains(i) else { return }

@@ -72,8 +72,7 @@ struct LibraryPage:View {
         ScrollView(.horizontal,showsIndicators:false) {
             HStack(spacing:8) {
                 ForEach((p.guest || (p.own && !p.hasCloud) ? ["Playlists","Albums","Artists","Songs"] : ["Playlists","Albums","Artists","Songs","Downloads"]) + (p.sample ? [] : ["Charts"]),id:\.self) { name in
-                    Button(name) { category = name }.font(.brew(14)).padding(.horizontal,14).frame(height:34)
-                        .foregroundStyle(category == name ? Color.ink : .latte).background(category == name ? Color.rose : .mocha,in:Capsule())
+                    Button { category = name } label: { Text(name).font(.brew(14)).padding(.horizontal,14).frame(height:34).foregroundStyle(category == name ? Color.ink : .latte).background(category == name ? Color.rose : .mocha,in:Capsule()) }
                 }
             }
         }.padding(.bottom,16)
@@ -106,9 +105,7 @@ struct LibraryPage:View {
             ScrollView(.horizontal,showsIndicators:false) {
                 HStack(spacing:2) {
                     ForEach(["Recently added","A–Z","Most played"],id:\.self) { name in
-                        Button(name) { sort = name }.font(.brew(13)).padding(.horizontal,12).padding(.vertical,7)
-                            .foregroundStyle(sort == name ? Color.cream : .faded)
-                            .background(sort == name ? Color.rose.opacity(0.16) : .clear,in:RoundedRectangle(cornerRadius:8))
+                        Button { sort = name } label: { Text(name).font(.brew(13)).padding(.horizontal,12).padding(.vertical,7).foregroundStyle(sort == name ? Color.cream : .faded).background(sort == name ? Color.rose.opacity(0.16) : .clear,in:RoundedRectangle(cornerRadius:8)) }
                     }
                     Button { p.begin(tracks,at:0,from:"Songs",shuffle:true) } label: { Glyph("shuffle").frame(width:44,height:44) }
                         .accessibilityLabel("Shuffle songs")
@@ -170,8 +167,7 @@ struct SearchPage:View {
         .overlay(RoundedRectangle(cornerRadius:17).stroke(Color.pale.opacity(0.22))).padding(.vertical,18)
         FlowChips {
             ForEach(p.catalog.picks,id:\.self) { pick in
-                Button(pick) { query = pick }.font(.brew(13,"Bold")).foregroundStyle(Color.pale).lineLimit(1).padding(.horizontal,13)
-                    .frame(height:40).background(Color.rose.opacity(0.07),in:Capsule()).overlay(Capsule().stroke(Color.rose.opacity(0.26)))
+                Button { query = pick } label: { Text(pick).font(.brew(13,"Bold")).foregroundStyle(Color.pale).lineLimit(1).padding(.horizontal,13).frame(height:40).background(Color.rose.opacity(0.07),in:Capsule()).overlay(Capsule().stroke(Color.rose.opacity(0.26))) }
             }
         }
         let heading = recent.isEmpty ? "Recently added" : "Recently played"

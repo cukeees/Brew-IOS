@@ -43,10 +43,7 @@ struct PracticeBanner:View {
                     .font(.brew(13.5,"Bold")).lineLimit(1)
                 Spacer(minLength:4)
                 ForEach([Float(0.5),0.75,1],id:\.self) { v in
-                    Button(String(format:"%g×",v)) { p.changeSpeed(v) }
-                        .font(.brew(12.5,"ExtraBold")).frame(minWidth:38,minHeight:32)
-                        .foregroundStyle(p.speed == v ? Color.ink : .latte)
-                        .background(p.speed == v ? Color.rose : .clear,in:Capsule())
+                    Button { p.changeSpeed(v) } label: { Text(String(format:"%g×",v)).font(.brew(12.5,"ExtraBold")).frame(minWidth:38,minHeight:32).foregroundStyle(p.speed == v ? Color.ink : .latte).background(p.speed == v ? Color.rose : .clear,in:Capsule()) }
                 }
                 Button { withAnimation(.snappy) { practice.stop(p) } } label: { Image(systemName:"xmark").font(.system(size:13,weight:.bold)).frame(width:32,height:32) }
                     .accessibilityLabel("Stop practising")
