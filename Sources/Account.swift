@@ -37,6 +37,7 @@ struct AccountSettings:View {
                     }
                     Link("Privacy policy",destination:API.root.appendingPathComponent("privacy"))
                     Link("Help & support",destination:API.root.appendingPathComponent("support"))
+                    Link("Report a problem or ask for a feature (Discord)",destination:URL(string:"https://discord.gg/cukees")!)
                     Button { sheet = .password } label: { Label("Change password",systemImage:"key") }
                     Button(role:.destructive) { sheet = .delete } label: { Label("Delete account",systemImage:"person.crop.circle.badge.xmark") }
                     Text("Your username can only be changed by cookie.").font(.brew(13)).foregroundStyle(Color.latte)
