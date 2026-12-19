@@ -272,7 +272,7 @@ struct SongMenu: View {
             Button("Play next", systemImage:"text.insert") { p.playNext(song) }
             Button("Add to queue",systemImage:"text.append") { p.append(song); p.note("Added to queue") }
             // (build 32) playlists on the iPhone
-            if !p.guest && !p.sample && !song.id.hasPrefix("tog:") && song.shared != true {   // (build 48) your playlists hold your own songs
+            if !p.guest && !p.sample && !song.id.hasPrefix("tog:") {   // (build 49) shared songs too: the playlist is yours, the song stays as it is
                 Menu {
                     Button("New playlist…",systemImage:"plus") { newList = true }
                     ForEach(p.mixes) { m in Button(m.name) { Task { await p.addToPlaylist(m.id,[song.id]) } } }

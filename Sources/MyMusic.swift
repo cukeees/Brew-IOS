@@ -31,6 +31,9 @@ import CryptoKit
         // nil = not looked up yet (songs added before build 47), 0 = looked up, the file doesn't say
         var track: Int? = nil
         var disc: Int? = nil
+        // (build 49) when someone put this album in their own order (on this iPhone or another device), ms. nil = never:
+        // the numbers come from the file. The newest order wins on every device (account fields tn, dn, ta).
+        var orderAt: Double? = nil
     }
     // (6.9) A song in your private cloud (sent up from Brew on your computer). It streams, and can be downloaded.
     struct CloudSong: Codable, Equatable {
@@ -195,8 +198,19 @@ import CryptoKit
         var out = [String:[String]]()
         for item in saved.items { out[item.fp,default:[]].append(item.id) }
         for c in cloudSongs { if let id = BrewFiles.cloudID(c.fp) { out[c.fp,default:[]].append(id) } }
+        for (id,fp) in sharedIDs.sorted(by:{ $0.key < $1.key }) { out[fp,default:[]].append(id) }   // (build 49) after your own copies
         return out
     }
+    /// (build 49) songs of a library shared with this account: id → fingerprint (title + artist, as on the computer).
+    /// Only playlists use them; likes and plays of shared songs keep going to cukees.com by the song's id.
+    private var sharedIDs = [String:String]()
+    func setShared(_ songs:[(id:String,title:String,artist:String)]) {
+        var map = [String:String]()
+        for s in songs { map[s.id] = MyMusic.fingerprint(title:s.title,artist:s.artist) }
+        sharedIDs = map
+    }
+    /// the fingerprint a playlist stores for a song: your own file or cloud song, else a shared song
+    func listFp(of id:String) -> String? { fp(of:id) ?? sharedIDs[id] }
     private func has(fp:String) -> Bool {
         saved.items.contains { $0.fp == fp } || (saved.cloud ?? []).contains { $0.fp == fp }
     }
@@ -225,15 +239,28 @@ import CryptoKit
     }
     /// (build 48) the order you gave an album: track 1, 2, 3… (one disc)
     func setOrder(_ ids:[String]) {
+        let at = MyMusic.now
         for (n,id) in ids.enumerated() {
             guard let i = saved.items.firstIndex(where:{ $0.id == id }) else { continue }
-            saved.items[i].track = n + 1; saved.items[i].disc = 0
+            saved.items[i].track = n + 1; saved.items[i].disc = 0; saved.items[i].orderAt = at
+            saved.dirty.insert(saved.items[i].fp)   // (build 49) the order goes to your other devices
         }
-        store()
+        store(); soon()
+    }
+    /// (build 49) an album order made on another device: taken when it is newer than this iPhone's
+    private func takeOrder(_ fp:String,_ d:[String:Any]) -> Bool {
+        let at = MyMusic.number(d["ta"]), tn = Int(MyMusic.number(d["tn"])), dn = Int(MyMusic.number(d["dn"]))
+        guard at > 0, tn > 0 else { return false }
+        var changed = false
+        for i in saved.items.indices where saved.items[i].fp == fp && (saved.items[i].orderAt ?? 0) < at {
+            saved.items[i].track = tn; saved.items[i].disc = max(0,dn); saved.items[i].orderAt = at
+            changed = true
+        }
+        return changed
     }
     func newList(_ name:String,ids:[String]) -> Mix {
         let id = "i" + UUID().uuidString.replacingOccurrences(of:"-",with:"").prefix(15).lowercased()
-        let fps = ids.compactMap { fp(of:$0) }
+        let fps = ids.compactMap { listFp(of:$0) }
         saved.lists.append(PlaylistEntry(id:id,name:name,fps:fps,at:MyMusic.now,made:MyMusic.now))
         saved.dirty.insert("pl:" + id); store(); soon()
         return Mix(id:id,name:name,ids:ids)
@@ -241,7 +268,12 @@ import CryptoKit
     func updateList(_ id:String,name:String?,ids:[String]?) { // (build 32)
         guard let i = saved.lists.firstIndex(where:{ $0.id == id }) else { return }
         if let name { saved.lists[i].name = name }
-        if let ids { saved.lists[i].fps = ids.compactMap { fp(of:$0) } }
+        if let ids {
+            // (build 49) songs of this playlist that this iPhone can't show (only on the computer, or from a shared library
+            // that isn't here right now) were dropped by every change made here. They keep their place now.
+            let known = idsByFp
+            saved.lists[i].fps = BrewFiles.keepUnseen(ids.compactMap { listFp(of:$0) },old:saved.lists[i].fps) { known[$0] != nil }
+        }
         saved.lists[i].at = MyMusic.now
         saved.dirty.insert("pl:" + id); store(); soon()
     }
@@ -555,6 +587,7 @@ import CryptoKit
                 }
                 if fp.hasPrefix("pl:") { changed = takeList(String(fp.dropFirst(3)),data) || changed }
                 else if fp.hasPrefix("t:"), takeMark(fp,data) { changed = true }   // ar: (artist pictures) are for the computer apps
+                if fp.hasPrefix("t:"), takeOrder(fp,data) { changed = true }   // (build 49) album order from another device
                 if fp.hasPrefix("t:"), let cv = data["cv"] as? String, cv.count == 64, cv.allSatisfy({ $0.isHexDigit }) { artWanted[fp] = cv }
                 if row["lyr"] as? Bool == true { saved.lyr.insert(fp) } else { saved.lyr.remove(fp) }
                 saved.since = updated; saved.after = fp
@@ -706,6 +739,9 @@ import CryptoKit
                 data["ti"] = item?.title ?? cloud?.title ?? ""; data["ar"] = item?.artist ?? cloud?.artist ?? ""; data["al"] = item?.album ?? cloud?.album ?? ""
                 data["du"] = ((item?.duration ?? cloud?.duration ?? 0) * 10).rounded() / 10
                 data["lk"] = m.lk ? 1 : 0; data["la"] = m.la; data["pc"] = m.pc; data["lp"] = m.lp
+                if let item, let at = item.orderAt, at > 0, let tn = item.track, tn > 0 {   // (build 49) album order made here
+                    if at >= MyMusic.number(data["ta"]) { data["tn"] = tn; data["dn"] = item.disc ?? 0; data["ta"] = at }
+                }
                 entry["data"] = data
                 if let item, item.lyrics && !item.lyricsSent, let raw = MyMusic.lyrics(item.id),
                    let lyrics = try? JSONSerialization.jsonObject(with:raw), raw.count < 290_000 {

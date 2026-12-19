@@ -60,6 +60,18 @@ enum BrewFiles {
         for c in s.utf16 { h ^= UInt32(c); h = h &* 16777619 }
         return String(format:"%08x",h)
     }
+    /// (build 49) A playlist changed on this iPhone: the songs it shows, in their new order, plus the songs of the old list
+    /// that this iPhone can't show (only on the computer, or from a shared library that isn't here). Those keep their place
+    /// after the song that came before them, so a change made here never takes them out of the playlist.
+    static func keepUnseen(_ shown:[String],old:[String],seen:(String) -> Bool) -> [String] {
+        var out = [String]()
+        for fp in shown where !out.contains(fp) { out.append(fp) }
+        for (n,fp) in old.enumerated() where !seen(fp) && !out.contains(fp) {
+            let before = old[..<n].last { out.contains($0) }
+            out.insert(fp,at:before.flatMap { out.firstIndex(of:$0) }.map { $0 + 1 } ?? 0)
+        }
+        return out
+    }
     static func fingerprint(title:String,artist:String) -> String {
         let k = nrm(title) + "|" + nrm(artist)
         return "t:" + fnv(k) + fnv("brew:" + k)

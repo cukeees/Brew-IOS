@@ -23,6 +23,12 @@ import Foundation
           {"id":"c","akey":"c","m":{"title":"Untitled","artist":"Simo","album":"Club"}}
         ]
         """#
+        // (build 49) a playlist changed here keeps the songs this iPhone can't show, in their place
+        let here: Set<String> = ["t:a","t:b","t:c"]
+        precondition(BrewFiles.keepUnseen(["t:b","t:a","t:c"],old:["t:a","t:x","t:b","t:c"]) { here.contains($0) } == ["t:b","t:a","t:x","t:c"])   // reordered: t:x stays after t:a
+        precondition(BrewFiles.keepUnseen(["t:a","t:c"],old:["t:y","t:a","t:b","t:c"]) { here.contains($0) } == ["t:y","t:a","t:c"])   // removed t:b; t:y stays first
+        precondition(BrewFiles.keepUnseen(["t:a","t:b","t:s"],old:["t:a","t:x","t:b"]) { here.contains($0) || $0 == "t:s" } == ["t:a","t:x","t:b","t:s"])   // added a shared song
+        precondition(BrewFiles.keepUnseen(["t:a","t:a"],old:[]) { _ in true } == ["t:a"])
         // (6.9) cloud songs: "p" + 16 hex letters, the fingerprint without "t:"
         precondition(BrewFiles.isCloud("p0123456789abcdef") && !BrewFiles.isCloud("p0123") && !BrewFiles.isCloud("f:0123456789abcdef") && !BrewFiles.isCloud("pzzzzzzzzzzzzzzzz"))
         precondition(BrewFiles.cloudFingerprint("p0123456789abcdef") == "t:0123456789abcdef" && BrewFiles.cloudID("t:0123456789abcdef") == "p0123456789abcdef")

@@ -334,6 +334,7 @@ import MediaPlayer
                 UserDefaults.standard.set(["id":id,"name":data.me?.name ?? "Brew","username":data.me?.username ?? ""],forKey:"brewOwnAccount")
                 // (build 48) a library that is shared with this account: its songs sit next to your own files
                 sharedSongs = data.me?.shared == true ? data.tracks.filter { $0.shared == true && !$0.akey.isEmpty } : []
+                MyMusic.shared.setShared(sharedSongs.map { (id:$0.id,title:$0.title,artist:$0.artist) })   // (build 49) they can go into your playlists
                 openOwn(id:id,name:data.me?.name ?? "Brew",username:data.me?.username)
                 if !sharedSongs.isEmpty {
                     var pics = [String:String]()
@@ -401,7 +402,8 @@ import MediaPlayer
         guard own else { return }
         let mine = MyMusic.shared
         let fresh = mine.songs + sharedSongs
-        if fresh.map(\.id) != songs.map(\.id) || fresh.map(\.hasLyrics) != songs.map(\.hasLyrics) { installTracks(fresh) }
+        if fresh.map(\.id) != songs.map(\.id) || fresh.map(\.hasLyrics) != songs.map(\.hasLyrics)
+            || fresh.map({ $0.m.track ?? 0 }) != songs.map({ $0.m.track ?? 0 }) || fresh.map({ $0.m.disc ?? 0 }) != songs.map({ $0.m.disc ?? 0 }) { installTracks(fresh) }   // (build 49) album order from another device
         var dates = [String:Double](), counts = [String:Int](), hearts = [String:Double](), liked = Set<String>()
         for song in songs {
             if song.shared == true {   // (build 48) kept by the account on cukees.com, not with your files
@@ -451,7 +453,7 @@ import MediaPlayer
         if Together.shared.id != nil { Together.shared.leave() } // (6.10) signing out also leaves a listening session (its timer and its copies went on)
         relay.reset()
         BrewSocial.shared.signedOut()
-        sample = false; visitor = false; guest = false; owner = false; artistArt = [:]; sharedSongs = []
+        sample = false; visitor = false; guest = false; owner = false; artistArt = [:]; sharedSongs = []; MyMusic.shared.setShared([])
         try? FileManager.default.removeItem(at:Downloads.libraryFile)
         WidgetBridge.shared.clear()
         UserDefaults.standard.removeObject(forKey:"brewSession")
