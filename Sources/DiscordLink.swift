@@ -83,12 +83,12 @@ import Security
         }
         let rate = Double(max(p.rate,0.01))
         let start = Date().timeIntervalSince1970 - p.seconds / rate
-        guard key != shownKey || abs(start - shownStart) > 2 else { return }
-        shownKey = key; shownStart = start; showing = true
         // (build 48) an account with its own music: the cover is on this iPhone (or private to the account), so a small
         // copy goes to cukees.com while the song plays; Discord can only show a picture it can fetch
         let cover = !showCover ? nil : p.own ? t.cover.flatMap { ownCover($0) } : t.cover.map { API.root.absoluteString + "/cv/" + $0 }
         let key = t.id + "|" + t.title + "|" + t.artist + "|\(rate)|" + (cover ?? "")
+        guard key != shownKey || abs(start - shownStart) > 2 else { return }
+        shownKey = key; shownStart = start; showing = true
         BrewDiscord.shared.show(title:Self.clip(t.title),artist:Self.clip(t.artist),album:Self.clip(t.m.album ?? "Brew"),cover:cover,
                                 start:start * 1000,end:(start + p.duration / rate) * 1000,
                                 button:showButton ? API.root.absoluteString + "/#room" : nil)
