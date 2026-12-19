@@ -155,6 +155,11 @@ struct ListeningSettings:View {
                     .font(.brew(15,"ExtraBold")).frame(maxWidth:.infinity).padding(.vertical,11)
                     .overlay(Capsule().stroke(Color.rose.opacity(0.55),lineWidth:1.5))
             }.foregroundStyle(Color.rose)
+            // (build 44) the question hangs on the button itself. It used to hang on an invisible line at the very bottom
+            // of this lazy list, which doesn't exist until you scroll there: the button did nothing.
+            .confirmationDialog(p.visitor ? "Leave the samples?" : "Sign out of Brew?",isPresented:$confirm,titleVisibility:.visible) {
+                Button(p.visitor ? "Leave" : "Sign out",role:.destructive) { Task { await p.logout() } }
+            }
             Text("Appearance").font(.brew(20,"ExtraBold"))
             VStack(spacing:14) {
                 Toggle("Pink and latte titles",isOn:$sprinkles)
@@ -184,9 +189,6 @@ struct ListeningSettings:View {
             Link("Brew on the web · cukees.com ↗",destination:URL(string:"https://cukees.com/app")!).foregroundStyle(Color.pale)
             Link("Brew for Windows ↗",destination:URL(string:"https://cukees.com/download/windows")!).foregroundStyle(Color.pale)
             Color.clear.frame(height:1)
-                .confirmationDialog("Sign out of Brew?",isPresented:$confirm,titleVisibility:.visible) {
-                    Button("Sign out",role:.destructive) { Task { await p.logout() } }
-                }
         }.tint(.rose)
     }
 }

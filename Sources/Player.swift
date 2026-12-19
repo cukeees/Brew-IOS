@@ -443,7 +443,8 @@ import MediaPlayer
     }
     func logout() async {
         if preview { reset(); preview = false; return }
-        guard !busy else { return }
+        // (build 44) signing out waits for a running refresh (at most 6 s) instead of silently doing nothing
+        for _ in 0..<40 where busy { try? await Task.sleep(for:.milliseconds(150)) }
         busy = true
         defer { busy = false }
         do { _ = try await API.call("/api/logout",[:]); reset() }

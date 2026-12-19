@@ -333,8 +333,8 @@ struct Shelf: View {
         if !p.sample && !p.guest && !p.visitor && !p.preview {
             // (build 44) the same size and shape as the tiles under them
             HStack(spacing:8) {
-                Button { category = "Charts"; tab = .library } label: { HomeShortcut(icon:"chart.bar.fill",title:"Charts",detail:"Your top songs") }
-                Button { p.recapOpen = true } label: { HomeShortcut(icon:"sparkles",title:"Brew Recap",detail:"Your month and year") }
+                Button { Haptics.tap(); category = "Charts"; tab = .library } label: { HomeShortcut(icon:"chart.bar.fill",title:"Charts",detail:"Your top songs") }
+                Button { Haptics.tap(); p.recapOpen = true } label: { HomeShortcut(icon:"sparkles",title:"Brew Recap",detail:"Your month and year") }
             }.padding(.bottom,8)
         }
         if p.own && !p.songs.isEmpty {
