@@ -465,12 +465,13 @@ import MediaPlayer
     /// (build 32) While you listen to someone else's session, the host picks, pauses and skips. Brew itself still can
     /// (`driven`), when it follows the host.
     var driven = false
+    /// (build 46) how long the last jump took to land; a session jump aims that much ahead
+    var seekTook = 0.0
     func hostControls() -> Bool {
         if driven { return false }
         let t = Together.shared
         guard t.id != nil && !t.host else { return false }
-        notice = "The host controls the music while you listen together."
-        Haptics.tap(0.4)
+        note("The host controls the music while you listen together.") // (build 46) was set without the timer that takes notes away: it stayed, even after leaving
         return true
     }
     func drive(_ work:() -> Void) { driven = true; work(); driven = false }
@@ -877,8 +878,9 @@ import MediaPlayer
         // Until the jump lands, keep showing where you let go (no snapping back to the old spot).
         seekTarget = target
         seekUntil = Date().addingTimeInterval(2)
+        let began = Date()
         audio.seek(to:CMTime(seconds:target,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero) { [weak self] _ in
-            Task { @MainActor in self?.seekUntil = .distantPast }
+            Task { @MainActor in self?.seekUntil = .distantPast; self?.seekTook = min(2,max(0,Date().timeIntervalSince(began))) }
         }
         publish()
         Together.shared.hostNow(flush:true) // (build 35)

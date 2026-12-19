@@ -72,7 +72,7 @@ struct Shelf: View {
                         }
                     }
                 }.padding(.horizontal,16).padding(.bottom,24)
-            }.id(detail?.id ?? tab.rawValue)
+            }.id(detail?.id ?? (tab == .library ? "library:" + category : tab.rawValue)) // (build 46) a new category is a new list: the lazy list kept showing the old one until you left and came back
                 .transition(reduce ? .opacity : .opacity.combined(with:.offset(y:8)))
                 .scrollDismissesKeyboard(.immediately)
                 .refreshable {

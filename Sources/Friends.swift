@@ -512,6 +512,7 @@ struct ProfileScreen:View {
         if let rid = id { Task { _ = try? await API.call("/api/together/\(rid)/leave",[:]) } }
         timer?.invalidate(); timer = nil; id = nil; song = ""; missing = false; hostLive = false; otherDevice = false
         clearChat(); endCopies()
+        if player?.notice?.hasPrefix("The host controls") == true { player?.notice = nil }
         LiveSound.shared.stop(); LiveHost.shared.stop(tell:false) // the session ends anyway
     }
     /// (build 32) listening to someone else's session (the host picks the music)
@@ -563,7 +564,7 @@ struct ProfileScreen:View {
     private var limBytes = 70 * 1024 * 1024, limSeconds = 600.0
     /// (6.10) how old an answer is when it arrives: half of the measured round trip (it was a fixed quarter second)
     private var lag = 0.1
-    private var nudgedAt = Date.distantPast
+    private var nudgedAt = Date.distantPast, nudges = 0, nudgeSong = ""
     /// (6.10) My songs by title and artist, built once per library size (the whole library was filtered on every check).
     private var mineIndex = [String:[Song]](), mineCount = -1
     private func mySongs(_ p:Player,_ key:String,length:Double) -> [Song] {
@@ -709,7 +710,16 @@ struct ProfileScreen:View {
             p.drive { p.begin([song],at:0,from:"Listening together",position:want); if !playing { p.pauseForHandoff() } }
             return }
         // (6.10) a gap over 0.75 s is closed at once (was 1.2 s); a small one at most every 5 seconds and never while loading
-        if SessionSync.shouldSeek(off:abs(p.seconds - want),playing:playing,sinceLast:Date().timeIntervalSince(nudgedAt),loading:playing && p.waiting) { nudgedAt = Date(); p.drive { p.seek(want) } }
+        // (build 46) a jump in the host's copy takes a moment to land, and the music stood still for that moment: the
+        // song was behind again, was corrected again 5 to 10 seconds later, and so on (a stutter every 10 seconds).
+        // Now a jump aims ahead by the time the last one took, and one song gets at most three small corrections.
+        let off = abs(p.seconds - want), small = off <= 0.75
+        if nudgeSong != song.id { nudgeSong = song.id; nudges = 0 }
+        if SessionSync.shouldSeek(off:off,playing:playing,sinceLast:Date().timeIntervalSince(nudgedAt),loading:playing && p.waiting), !(small && playing && nudges >= 3) {
+            nudgedAt = Date(); if small && playing { nudges += 1 }
+            let lead = playing ? min(1.5,p.seekTook) : 0
+            p.drive { p.seek(want + lead) }
+        }
         if playing != p.playing { p.drive { p.toggle() } }
     }
     private static let tempDir:URL = {
