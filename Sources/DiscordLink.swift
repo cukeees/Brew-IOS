@@ -83,13 +83,51 @@ import Security
         }
         let rate = Double(max(p.rate,0.01))
         let start = Date().timeIntervalSince1970 - p.seconds / rate
-        let key = t.id + "|" + t.title + "|" + t.artist + "|\(rate)"
         guard key != shownKey || abs(start - shownStart) > 2 else { return }
         shownKey = key; shownStart = start; showing = true
-        let cover = showCover ? t.cover.map { API.root.absoluteString + "/cv/" + $0 } : nil
+        // (build 48) an account with its own music: the cover is on this iPhone (or private to the account), so a small
+        // copy goes to cukees.com while the song plays; Discord can only show a picture it can fetch
+        let cover = !showCover ? nil : p.own ? t.cover.flatMap { ownCover($0) } : t.cover.map { API.root.absoluteString + "/cv/" + $0 }
+        let key = t.id + "|" + t.title + "|" + t.artist + "|\(rate)|" + (cover ?? "")
         BrewDiscord.shared.show(title:Self.clip(t.title),artist:Self.clip(t.artist),album:Self.clip(t.m.album ?? "Brew"),cover:cover,
                                 start:start * 1000,end:(start + p.duration / rate) * 1000,
                                 button:showButton ? API.root.absoluteString + "/#room" : nil)
+    }
+    private var coverKey = "", coverLink = "", coverAt = Date.distantPast, coverBusy = false, coverFailed = Date.distantPast
+    /// The public address of the copy for this cover; nil until it is there (the status shows without a picture meanwhile).
+    private func ownCover(_ key:String) -> String? {
+        if coverKey == key, Date().timeIntervalSince(coverAt) < 480 { return coverLink }
+        let known = coverKey == key ? coverLink : nil
+        guard !coverBusy, Date().timeIntervalSince(coverFailed) > 60 else { return known }
+        coverBusy = true
+        Task { @MainActor in
+            defer { coverBusy = false }
+            var raw = BrewFiles.coverURL(key,large:false).flatMap { try? Data(contentsOf:$0) }
+            if raw == nil { raw = try? await API.call("/m/c/" + key + ".t") }
+            guard let raw, let small = Self.small(raw), let link = try? await Self.send(small) else { coverFailed = Date(); return }
+            coverKey = key; coverLink = link; coverAt = Date()
+            shownKey = ""; show(nil)
+        }
+        return known
+    }
+    private static func small(_ data:Data) -> Data? {
+        guard let image = UIImage(data:data), image.size.width > 0, image.size.height > 0 else { return nil }
+        let k = min(1,320 / max(image.size.width,image.size.height))
+        let size = CGSize(width:max(1,(image.size.width * k).rounded()),height:max(1,(image.size.height * k).rounded()))
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
+        let out = UIGraphicsImageRenderer(size:size,format:format).image { _ in image.draw(in:CGRect(origin:.zero,size:size)) }
+        return out.jpegData(compressionQuality:0.85)
+    }
+    private static func send(_ picture:Data) async throws -> String {
+        var req = URLRequest(url:API.root.appendingPathComponent("api/np-cover"))
+        req.httpMethod = "POST"
+        req.setValue("1",forHTTPHeaderField:"X-Brew")
+        req.setValue("image/jpeg",forHTTPHeaderField:"Content-Type")
+        let (data,response) = try await URLSession.shared.upload(for:req,from:picture)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let link = (try? JSONSerialization.jsonObject(with:data) as? [String:Any])?["url"] as? String,
+              link.hasPrefix(API.root.absoluteString + "/cv/") else { throw URLError(.badServerResponse) }
+        return link
     }
     // Discord wants 2 to 128 characters.
     static func clip(_ text:String) -> String {
