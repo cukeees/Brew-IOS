@@ -337,7 +337,6 @@ struct Shelf: View {
                 Button { p.recapOpen = true } label: { HomeShortcut(icon:"sparkles",title:"Brew Recap",detail:"Your month and year") }
             }.padding(.bottom,8)
         }
-        }
         if p.own && !p.songs.isEmpty {
             GetStarted { step in
                 switch step {
