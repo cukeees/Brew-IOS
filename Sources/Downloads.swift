@@ -66,7 +66,7 @@ import SwiftUI
     var active:Bool { working != nil || !waiting.isEmpty }
 
     func download(_ songs:[Song]) {
-        let fresh = songs.filter { !has($0.id) && !busy($0.id) && !BrewFiles.isLocal($0.id) }   // your own files are on the iPhone already
+        let fresh = songs.filter { !has($0.id) && !busy($0.id) && !BrewFiles.isLocal($0.id) && $0.shared != true }   // your own files are on the iPhone already; a shared library only streams
         guard !fresh.isEmpty else { return }
         pending.append(contentsOf:fresh)
         waiting.append(contentsOf:fresh.map(\.id))
@@ -190,7 +190,7 @@ struct DownloadButton:View {
     @ObservedObject private var dl = Downloads.shared
     @State private var confirm = false
     var body:some View {
-        let tracks = self.tracks.filter { !BrewFiles.isLocal($0.id) }   // (6.9) a mixed album: only its cloud songs download
+        let tracks = self.tracks.filter { !BrewFiles.isLocal($0.id) && $0.shared != true }   // (6.9) a mixed album: only its cloud songs download
         let saved = tracks.filter { dl.has($0.id) }.count
         let busy = tracks.contains { dl.busy($0.id) }
         let all = !tracks.isEmpty && saved == tracks.count

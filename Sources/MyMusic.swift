@@ -223,6 +223,14 @@ import CryptoKit
         m.pc += 1; m.lp = max(m.lp,at)
         saved.marks[fp] = m; saved.dirty.insert(fp); store(); soon()
     }
+    /// (build 48) the order you gave an album: track 1, 2, 3… (one disc)
+    func setOrder(_ ids:[String]) {
+        for (n,id) in ids.enumerated() {
+            guard let i = saved.items.firstIndex(where:{ $0.id == id }) else { continue }
+            saved.items[i].track = n + 1; saved.items[i].disc = 0
+        }
+        store()
+    }
     func newList(_ name:String,ids:[String]) -> Mix {
         let id = "i" + UUID().uuidString.replacingOccurrences(of:"-",with:"").prefix(15).lowercased()
         let fps = ids.compactMap { fp(of:$0) }

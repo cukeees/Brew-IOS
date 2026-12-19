@@ -332,7 +332,20 @@ import MediaPlayer
             if data.me?.own == true, let id = data.me?.id {
                 testflight = data.me?.testflight
                 UserDefaults.standard.set(["id":id,"name":data.me?.name ?? "Brew","username":data.me?.username ?? ""],forKey:"brewOwnAccount")
+                // (build 48) a library that is shared with this account: its songs sit next to your own files
+                sharedSongs = data.me?.shared == true ? data.tracks.filter { $0.shared == true && !$0.akey.isEmpty } : []
                 openOwn(id:id,name:data.me?.name ?? "Brew",username:data.me?.username)
+                if !sharedSongs.isEmpty {
+                    var pics = [String:String]()
+                    for row in data.artists ?? [] { if let pic = row.avatar, !row.key.isEmpty { pics[row.key] = pic } }
+                    artistArt = pics
+                    let theirs = Set(sharedSongs.map(\.id))
+                    for state in data.state where theirs.contains(state.id) {   // your own likes and plays of those songs
+                        if state.last > 0 { recent[state.id] = state.last }
+                        if state.plays > 0 { plays[state.id] = state.plays }
+                        if state.liked { likes.insert(state.id); likedAt[state.id] = state.likedAt } else { likes.remove(state.id) }
+                    }
+                }
                 MyMusic.shared.cloudOn = data.me?.cloud == true   // (6.9) songs in your cloud join the library
                 Task { if await MyMusic.shared.sync(force:true) { self.applyOwn() } }
                 return
@@ -376,13 +389,27 @@ import MediaPlayer
     }
     // (6.9) this account has songs in its cloud (they stream, and can be downloaded)
     var hasCloud:Bool { own && MyMusic.shared.cloudCount > 0 }
+    private var sharedSongs = [Song]()
+    /// (build 48) a new order for an album of your own files: saved as track numbers on this iPhone
+    func reorderAlbum(_ ids:[String]) {
+        guard own else { return }
+        MyMusic.shared.setOrder(ids)
+        installTracks(MyMusic.shared.songs + sharedSongs)
+        applyOwn()
+    }
     func applyOwn() {
         guard own else { return }
         let mine = MyMusic.shared
-        let fresh = mine.songs
+        let fresh = mine.songs + sharedSongs
         if fresh.map(\.id) != songs.map(\.id) || fresh.map(\.hasLyrics) != songs.map(\.hasLyrics) { installTracks(fresh) }
         var dates = [String:Double](), counts = [String:Int](), hearts = [String:Double](), liked = Set<String>()
         for song in songs {
+            if song.shared == true {   // (build 48) kept by the account on cukees.com, not with your files
+                if let d = recent[song.id] { dates[song.id] = d }
+                if let n = plays[song.id] { counts[song.id] = n }
+                if likes.contains(song.id) { liked.insert(song.id); hearts[song.id] = likedAt[song.id] ?? 0 }
+                continue
+            }
             let m = mine.mark(song.id)
             if m.lp > 0 { dates[song.id] = m.lp }
             if m.pc > 0 { counts[song.id] = m.pc }
@@ -424,7 +451,7 @@ import MediaPlayer
         if Together.shared.id != nil { Together.shared.leave() } // (6.10) signing out also leaves a listening session (its timer and its copies went on)
         relay.reset()
         BrewSocial.shared.signedOut()
-        sample = false; visitor = false; guest = false; owner = false; artistArt = [:]
+        sample = false; visitor = false; guest = false; owner = false; artistArt = [:]; sharedSongs = []
         try? FileManager.default.removeItem(at:Downloads.libraryFile)
         WidgetBridge.shared.clear()
         UserDefaults.standard.removeObject(forKey:"brewSession")

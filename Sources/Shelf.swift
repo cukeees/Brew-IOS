@@ -10,6 +10,7 @@ struct Shelf: View {
     @ObservedObject private var together = Together.shared // (build 33) the session bar
     @State private var renaming:Mix?
     @State private var deleting:Mix?
+    @State private var reordering:ReorderJob?
     @SceneStorage("brewTab") private var tab = BrewTab.home // (6.4) kept when a new look redraws the app
     @State private var category = "Playlists"
     @State private var detail:CollectionCard?
@@ -479,8 +480,25 @@ struct Shelf: View {
                         if !p.guest && !p.sample, card.id.hasPrefix("mix:"), let mix = p.mixes.first(where:{ "mix:" + $0.id == card.id }) {
                             Menu {
                                 Button("Rename",systemImage:"pencil") { renaming = mix }
+                                if card.tracks.count > 1 {   // (build 48)
+                                    Button("Reorder songs",systemImage:"arrow.up.arrow.down") {
+                                        let shown = card.tracks.map(\.id)
+                                        reordering = ReorderJob(id:card.id,title:mix.name,songs:card.tracks) { ids in
+                                            let rest = mix.ids.filter { !shown.contains($0) }   // songs that aren't on this iPhone keep their place at the end
+                                            Task { await p.editPlaylist(mix.id,ids:ids + rest) }
+                                        }
+                                    }
+                                }
                                 Button("Delete playlist",systemImage:"trash",role:.destructive) { deleting = mix }
                             } label: { Glyph("more").frame(width:44,height:44).contentShape(Rectangle()) }.accessibilityLabel("More for this playlist")
+                        }
+                        // (build 48) an album of your own files: put its songs in your order
+                        if p.own && card.id.hasPrefix("album:") && card.tracks.count > 1 && card.tracks.allSatisfy({ MyMusic.isLocal($0.id) }) {
+                            Menu {
+                                Button("Reorder songs",systemImage:"arrow.up.arrow.down") {
+                                    reordering = ReorderJob(id:card.id,title:card.name,songs:card.tracks) { ids in p.reorderAlbum(ids) }
+                                }
+                            } label: { Glyph("more").frame(width:44,height:44).contentShape(Rectangle()) }.accessibilityLabel("More for this album")
                         }
                     }
                 }
@@ -515,6 +533,7 @@ struct Shelf: View {
             }
         }
         .sheet(item:$renaming) { m in RenamePlaylistSheet(id:m.id,name:m.name).environmentObject(p) }
+        .sheet(item:$reordering) { job in ReorderSheet(job:job) }
         .confirmationDialog("Delete \u{201C}\(deleting?.name ?? "")\u{201D}?",isPresented:Binding(get:{ deleting != nil },set:{ if !$0 { deleting = nil } }),titleVisibility:.visible) {
             Button("Delete playlist",role:.destructive) { if let m = deleting { detail = nil; Task { await p.deletePlaylist(m.id) } } }
         } message: { Text("The songs stay in your library.") }

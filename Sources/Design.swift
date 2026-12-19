@@ -224,6 +224,9 @@ struct TrackTags: View {
                     .fixedSize()
             }
             DownloadMark(id:song.id)
+            if song.shared == true {   // (build 48) the small ring: a song from a shared library
+                Circle().strokeBorder(Color.latte,lineWidth:1.5).frame(width:7,height:7).accessibilityLabel("From a shared library")
+            }
             Text(detail ?? song.artist).font(.brew(13,"Regular")).foregroundStyle(Color.faded)
         }
     }
@@ -269,7 +272,7 @@ struct SongMenu: View {
             Button("Play next", systemImage:"text.insert") { p.playNext(song) }
             Button("Add to queue",systemImage:"text.append") { p.append(song); p.note("Added to queue") }
             // (build 32) playlists on the iPhone
-            if !p.guest && !p.sample && !song.id.hasPrefix("tog:") {
+            if !p.guest && !p.sample && !song.id.hasPrefix("tog:") && song.shared != true {   // (build 48) your playlists hold your own songs
                 Menu {
                     Button("New playlist…",systemImage:"plus") { newList = true }
                     ForEach(p.mixes) { m in Button(m.name) { Task { await p.addToPlaylist(m.id,[song.id]) } } }
@@ -280,6 +283,8 @@ struct SongMenu: View {
             }
             if MyMusic.isLocal(song.id) {
                 Button("Remove from Brew",systemImage:"trash",role:.destructive) { removing = true }
+            } else if song.shared == true {
+                Button("From a shared library",systemImage:"circle") { p.note("This song is from a library that is shared with you. It streams, and it stays as it is.") }
             } else if !p.guest && Downloads.shared.has(song.id) {
                 Button("Remove download",systemImage:"trash") { Downloads.shared.remove([song]) }
             } else if !p.guest {

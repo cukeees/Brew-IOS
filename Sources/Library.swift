@@ -41,6 +41,7 @@ struct Song: Identifiable, Decodable {
     var updated: Double? = nil
     var video: String? = nil
     var hasLyrics: Bool? = nil
+    var shared: Bool? = nil   // (build 48) a song of the library that is shared with you (it streams; it isn't yours to change)
     var title: String { m.title ?? "Untitled" }
     var artist: String { m.artist ?? "Unknown artist" }
     var leadArtist:String {
@@ -142,6 +143,8 @@ struct Library: Decodable {
         var username:String? = nil; var own:Bool? = nil; var testflight:String? = nil
         // (6.9) cloud = this account has songs in its private cloud to show
         var cloud:Bool? = nil
+        // (build 48) shared = cookie shares the library with this account: its songs come along, read-only
+        var shared:Bool? = nil
     }
     let me: Account?
     struct Status: Decodable {
