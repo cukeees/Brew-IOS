@@ -235,6 +235,35 @@ struct RecapShortcut:View {
     }
 }
 
+// (build 43) the two doors on Home
+struct HomeShortcut:View {
+    let icon:String, title:String, detail:String
+    var body:some View {
+        HStack(spacing:10) {
+            Image(systemName:icon).font(.system(size:18,weight:.bold)).foregroundStyle(Color.rose).frame(width:34,height:34)
+                .background(Color.rose.opacity(0.14),in:RoundedRectangle(cornerRadius:10))
+            VStack(alignment:.leading,spacing:2) {
+                Text(title).font(.brew(15,"ExtraBold")).foregroundStyle(Color.cream).lineLimit(1)
+                Text(detail).font(.brew(12)).foregroundStyle(Color.latte).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            Spacer(minLength:0)
+        }.padding(10).frame(maxWidth:.infinity,minHeight:58).background(Color.mocha,in:RoundedRectangle(cornerRadius:16))
+    }
+}
+struct RecapDoor:View {
+    @State private var show = false
+    private var year:Int {
+        let cal = Calendar(identifier:.gregorian)
+        let today = Date()
+        return cal.component(.year,from:today) - (cal.component(.month,from:today) == 12 ? 0 : 1)
+    }
+    var body:some View {
+        Button { show = true } label: { HomeShortcut(icon:"sparkles",title:"Brew Recap",detail:"Your month and year") }
+            .buttonStyle(BrewPress())
+            .sheet(isPresented:$show) { BrewRecap(year:year) }
+    }
+}
+
 struct BrewRecap:View {
     let year:Int
     @EnvironmentObject private var p:Player

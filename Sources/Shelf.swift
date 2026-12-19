@@ -328,6 +328,14 @@ struct Shelf: View {
         if let year = wrappedYear {
             WrappedBanner(year: year, hide: { withAnimation { hiddenYear = year } })
         }
+        // (build 43) Charts and the recap were there but hard to find (last chip in Library, a line in Settings)
+        if !p.sample && !p.guest && !p.visitor && !p.preview {
+            HStack(spacing:10) {
+                Button { category = "Charts"; tab = .library } label: { HomeShortcut(icon:"chart.bar.fill",title:"Charts",detail:"Your top songs and artists") }
+                    .buttonStyle(BrewPress())
+                RecapDoor()
+            }
+        }
         if p.own && !p.songs.isEmpty {
             GetStarted { step in
                 switch step {

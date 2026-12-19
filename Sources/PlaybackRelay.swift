@@ -134,12 +134,23 @@ struct ContinuePlayback:View {
                 let current = songs.first ?? nil
                 let seconds = Int(item.position ?? 0)
                 let missing = songs.filter { $0 == nil }.count
-                Text((item.source ?? "Brew")+" · "+String(format:"%d:%02d",seconds/60,seconds%60)).font(.brew(13,"Bold")).foregroundStyle(Color.latte)
-                Text(current?.title ?? "Import this song to continue").font(.brew(17,"ExtraBold")).foregroundStyle(Color.cream)
-                Button("Continue here") { Task { await relay.take(p,item.rev) } }.disabled(current == nil).foregroundStyle(Color.rose)
+                // (build 43) cover, where it plays, one clear button
+                HStack(spacing:12) {
+                    Cover(song:current,radius:10).frame(width:54,height:54)
+                    VStack(alignment:.leading,spacing:2) {
+                        Text(((item.playing ?? false) ? "Playing on " : "Paused on ")+(item.source ?? "another device")).textCase(.uppercase)
+                            .font(.brew(11,"Bold")).kerning(0.6).foregroundStyle(Color.rose).lineLimit(1)
+                        Text(current?.title ?? "Import this song to continue").font(.brew(16,"ExtraBold")).foregroundStyle(Color.cream).lineLimit(1)
+                        Text([current?.artist,String(format:"%d:%02d",seconds/60,seconds%60),songs.count > 1 ? "\(songs.count-1) up next" : nil].compactMap { $0 }.joined(separator:" · "))
+                            .font(.brew(12)).foregroundStyle(Color.latte).lineLimit(1)
+                    }
+                    Spacer(minLength:0)
+                }
+                Button("Continue here") { Task { await relay.take(p,item.rev) } }.disabled(current == nil)
+                    .font(.brew(14,"ExtraBold")).foregroundStyle(Color.ink).buttonStyle(BrewPill(h:16,v:9))
                 if missing > 0 { Text("\(missing) unavailable on this device").font(.brew(13)) }
                 if songs.count>1 {
-                    DisclosureGroup("Upcoming songs") {
+                    DisclosureGroup("Up next") {
                         ScrollView {
                             LazyVStack(alignment:.leading,spacing:6) {
                                 ForEach(Array(songs.dropFirst().enumerated()),id:\.offset) { _, song in
@@ -151,6 +162,9 @@ struct ContinuePlayback:View {
                 }
             }
             if let problem = relay.problem { Button(problem+" Retry") { Task { await relay.refresh(p) } } }
-        }.task { await relay.refresh(p) }
+        }
+        .padding(relay.other == nil ? 0 : 12)
+        .background(LinearGradient(colors:[Color.rose.opacity(relay.other == nil ? 0 : 0.18),Color.mocha.opacity(relay.other == nil ? 0 : 1)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:18))
+        .task { await relay.refresh(p) }
     }
 }
