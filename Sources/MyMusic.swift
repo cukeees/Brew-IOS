@@ -27,6 +27,10 @@ import CryptoKit
         var lyricsSent: Bool    // …and has gone to your account
         var fp: String
         var sha: String? = nil  // (6.3) SHA-256 of the file: the same bytes are the same song, whatever the file is called
+        // (build 47) the song's place on its album, from the file's tags (or a number at the start of the file name).
+        // nil = not looked up yet (songs added before build 47), 0 = looked up, the file doesn't say
+        var track: Int? = nil
+        var disc: Int? = nil
     }
     // (6.9) A song in your private cloud (sent up from Brew on your computer). It streams, and can be downloaded.
     struct CloudSong: Codable, Equatable {
@@ -165,6 +169,8 @@ import CryptoKit
         let files: [Song] = saved.items.map { item -> Song in
             var meta = Song.Meta(title:item.title,artist:item.artist,album:item.album.isEmpty ? nil : item.album,lyricsOffset:nil)
             meta.duration = item.duration > 0 ? item.duration : nil
+            if let n = item.track, n > 0 { meta.track = n }   // (build 47) albums play in album order, not by name
+            if let n = item.disc, n > 0 { meta.disc = n }
             var song = Song(id:item.id,akey:"",cover:item.cover,m:meta,addedAt:item.added)
             song.hasLyrics = item.lyrics
             return song
@@ -356,7 +362,8 @@ import CryptoKit
         }
         let fp = MyMusic.fingerprint(title:title,artist:artist)
         let item = Item(id:id,file:name,origin:origin,title:title,artist:artist,album:tags.album ?? "",duration:tags.duration,
-                        cover:cover,added:MyMusic.now,bytes:size,lyrics:false,lyricsSent:false,fp:fp,sha:sha)
+                        cover:cover,added:MyMusic.now,bytes:size,lyrics:false,lyricsSent:false,fp:fp,sha:sha,
+                        track:tags.track > 0 ? tags.track : MyMusic.leadingNumber(origin).track,disc:tags.disc > 0 ? tags.disc : MyMusic.leadingNumber(origin).disc)
         saved.items.append(item)
         saved.dirty.insert(fp)
         return .added
@@ -427,9 +434,33 @@ import CryptoKit
         let second = scan()
         return first.filter { second[$0.key] == $0.value }.map(\.key).sorted { $0.path < $1.path }
     }
+    /// (build 47) songs added before build 47 have no track number on record: read it once from each file
+    /// (a few at a time, so opening Brew stays quick). Albums then play in album order.
+    func fillTrackNumbers(limit:Int = 60) async {
+        guard account >= 0, !working else { return }
+        let mine = account
+        let todo = saved.items.filter { $0.track == nil }.prefix(limit)
+        guard !todo.isEmpty else { return }
+        var found: [String:(Int,Int)] = [:]
+        for item in todo {
+            let url = MyMusic.fileURL(item.file)
+            var t = 0, d = 0
+            if FileManager.default.fileExists(atPath:url.path) {
+                let tags = await MyMusic.readTags(url)
+                let guess = MyMusic.leadingNumber(item.origin)
+                t = tags.track > 0 ? tags.track : guess.track
+                d = tags.disc > 0 ? tags.disc : guess.disc
+            }
+            found[item.id] = (t,d)
+        }
+        guard account == mine else { return }
+        for i in saved.items.indices { if let f = found[saved.items[i].id], saved.items[i].track == nil { saved.items[i].track = f.0; saved.items[i].disc = f.1 } }
+        store()
+    }
     func importInbox() async -> Report? {
         guard account >= 0, !working else { return nil }
         let gone = await tidyVisible()
+        await fillTrackNumbers()
         let files = await MyMusic.inboxFiles(known:knownVisible)
         guard !files.isEmpty else { return gone > 0 ? Report(gone:gone) : nil }
         var r = await add(files)
@@ -579,7 +610,8 @@ import CryptoKit
             let title = text("title").isEmpty ? ((row["name"] as? String) ?? "Untitled") : text("title")
             list.append(CloudSong(fp:fp,title:title,artist:text("artist").isEmpty ? "Unknown artist" : text("artist"),album:text("album"),
                                   albumArtist:text("albumArtist"),genre:text("genre"),year:text("year"),
-                                  track:Int(MyMusic.number(m["no"])),disc:Int(MyMusic.number(m["disc"])),duration:MyMusic.number(m["duration"]),
+                                  track:Int(MyMusic.number(m["trackNo"] ?? m["no"])),disc:Int(MyMusic.number(m["discNo"] ?? m["disc"])), // (build 47) the account calls them trackNo and discNo; "no" was never sent, so albums fell back to A-Z
+                                  duration:MyMusic.number(m["duration"]),
                                   cover:(row["cover"] as? Bool) == true || MyMusic.number(row["cover"]) > 0,
                                   bytes:Int64(MyMusic.number(row["size"])),added:MyMusic.number(row["at"])))
         }
@@ -682,7 +714,9 @@ import CryptoKit
 
     // ---------------- helpers ----------------
     static var now: Double { (Date().timeIntervalSince1970 * 1000).rounded() }
-    struct Tags { var title,artist,album:String?; var duration = 0.0; var art:Data?; var playable = false }
+    struct Tags { var title,artist,album:String?; var duration = 0.0; var art:Data?; var playable = false; var track = 0; var disc = 0 }
+    nonisolated static func leadingNumber(_ name:String) -> (track:Int,disc:Int) { BrewFiles.leadingNumber(name) }
+    nonisolated static func firstNumber(_ text:String) -> Int { BrewFiles.firstNumber(text) }
     nonisolated static func readTags(_ url:URL) async -> Tags {
         let asset = AVURLAsset(url:url,options:[AVURLAssetPreferPreciseDurationAndTimingKey:true]) // (build 32) the real length, not an estimate
         var tags = Tags()
@@ -704,6 +738,19 @@ import CryptoKit
         tags.title = await text([.commonIdentifierTitle,.id3MetadataTitleDescription,.iTunesMetadataSongName])
         tags.artist = await text([.commonIdentifierArtist,.id3MetadataLeadPerformer,.iTunesMetadataArtist])
         tags.album = await text([.commonIdentifierAlbumName,.id3MetadataAlbumTitle,.iTunesMetadataAlbum])
+        // (build 47) track and disc number: MP3 keeps them as text ("3/12"), M4A as a few bytes (the number is bytes 2-3)
+        func place(_ ids:[AVMetadataIdentifier]) async -> Int {
+            for id in ids {
+                for item in AVMetadataItem.metadataItems(from:items,filteredByIdentifier:id) {
+                    if let s = try? await item.load(.stringValue) { let n = MyMusic.firstNumber(s); if n > 0 { return n } }
+                    if let n = try? await item.load(.numberValue), n.intValue > 0, n.intValue < 1000 { return n.intValue }
+                    if let d = try? await item.load(.dataValue), d.count >= 4 { let b = [UInt8](d); let n = Int(b[2]) << 8 | Int(b[3]); if n > 0, n < 1000 { return n } }
+                }
+            }
+            return 0
+        }
+        tags.track = await place([.id3MetadataTrackNumber,.iTunesMetadataTrackNumber])
+        tags.disc = await place([.id3MetadataPartOfASet,.iTunesMetadataDiscNumber])
         for item in AVMetadataItem.metadataItems(from:items,filteredByIdentifier:.commonIdentifierArtwork) + AVMetadataItem.metadataItems(from:items,filteredByIdentifier:.id3MetadataAttachedPicture) {
             if let data = try? await item.load(.dataValue), !data.isEmpty { tags.art = data; break }
         }

@@ -65,6 +65,27 @@ enum BrewFiles {
         return "t:" + fnv(k) + fnv("brew:" + k)
     }
     // Like the PC: "Artist - Title", "12 - Title", "12. Title"; the artist tag decides which part is the artist.
+    /// (build 47) "03 - Title.flac", "3. Title.mp3", "1-03 Title.m4a" (disc-track), "103 Title" is NOT read as a number.
+    /// Used when the file's tags don't say where the song sits on its album.
+    static func leadingNumber(_ name:String) -> (track:Int,disc:Int) {
+        let stem = (name as NSString).deletingPathExtension.trimmingCharacters(in:.whitespaces)
+        var digits = "", rest = Substring(stem)
+        while let c = rest.first, c.isASCII, c.isNumber, digits.count < 3 { digits.append(c); rest = rest.dropFirst() }
+        guard !digits.isEmpty, digits.count <= 2, let first = Int(digits), first > 0 else { return (0,0) }
+        // disc-track: "1-03 Title" or "1.03 Title"
+        if let sep = rest.first, sep == "-" || sep == ".", digits.count == 1 {
+            var second = "", after = rest.dropFirst()
+            while let c = after.first, c.isASCII, c.isNumber, second.count < 3 { second.append(c); after = after.dropFirst() }
+            if second.count == 2, let n = Int(second), n > 0, let c = after.first, c == " " || c == "-" || c == "." || c == "_" { return (n,first) }
+        }
+        guard let next = rest.first, next == " " || next == "-" || next == "." || next == "_" || next == ")" else { return (0,0) }
+        return rest.dropFirst().contains(where:{ $0.isLetter || $0.isNumber }) ? (first,0) : (0,0)
+    }
+    /// "3", "3/12", "03" → 3
+    static func firstNumber(_ text:String) -> Int {
+        let digits = text.trimmingCharacters(in:.whitespaces).prefix(while:{ $0.isASCII && $0.isNumber })
+        return min(Int(digits) ?? 0, 999)
+    }
     static func parseFileName(_ name:String,knownArtist:String) -> (title:String?,artist:String?) {
         var base = (name as NSString).deletingPathExtension.replacingOccurrences(of:"_",with:" ")
         base = base.replacingOccurrences(of:#"\s+"#,with:" ",options:.regularExpression).trimmingCharacters(in:.whitespaces)

@@ -98,7 +98,12 @@ import MediaPlayer
     @Published var duration = 0.0
     @Published var playing = false { didSet { if oldValue != playing { widgets() } } }
     @Published var queue = [Song]()
-    @Published var index = 0
+    @Published var index = 0 {
+        // (build 47) the songs you queued sit right after the one playing; when playback moves on by one, one of them is used up
+        didSet { if index == oldValue + 1 { if queuedAhead > 0 { queuedAhead -= 1 } } else if index != oldValue { queuedAhead = 0 } }
+    }
+    /// (build 47) how many songs right after the current one were put there by "Add to queue" / "Play next" / a swipe
+    private(set) var queuedAhead = 0
     private var audio = AVQueuePlayer()
     var rate:Float { audio.rate }
     var isRunning:Bool { audio.rate != 0 }
@@ -273,7 +278,7 @@ import MediaPlayer
               let ids = saved["ids"] as? [String], let song = saved["song"] as? String else { return }
         let tracks = ids.compactMap { catalog.lookup[$0] }
         guard let at = tracks.firstIndex(where:{ $0.id == song }) else { return }
-        queue = tracks; original = tracks; shuffled = false; index = at
+        queue = tracks; original = tracks; shuffled = false; index = at; queuedAhead = 0
         source = saved["source"] as? String ?? "Brew"
         let time = max(0,saved["time"] as? Double ?? 0)
         resumeAt = time
@@ -504,10 +509,12 @@ import MediaPlayer
         shuffled.toggle()
         if shuffled {
             original = queue
-            queue = Array(queue.prefix(index+1)) + queue.dropFirst(index+1).shuffled()
+            let keep = min(queue.count, index + 1 + queuedAhead)   // (build 47) what you queued stays next, unshuffled
+            queue = Array(queue.prefix(keep)) + queue.dropFirst(keep).shuffled()
         } else {
             queue = original.map { catalog.lookup[$0.id] ?? $0 }
             index = queue.firstIndex(where: { $0.id == t.id }) ?? 0
+            queuedAhead = 0
         }
         reloadUpcoming()
     }
@@ -522,6 +529,7 @@ import MediaPlayer
         guard audio.currentItem != nil else { begin([song],at:0,from:"Queue"); return }
         queue.insert(song, at:index+1)
         if !shuffled { original = queue } else if let i = original.firstIndex(where: { $0.id == current?.id }) { original.insert(song,at:i+1) }
+        queuedAhead += 1
         reloadUpcoming()
     }
     func editUpcoming(_ i:Int,moveTo target:Int?) {
@@ -534,6 +542,7 @@ import MediaPlayer
         // A manual edit establishes the new queue order.
         original = updated
         shuffled = false
+        queuedAhead = 0
         reloadUpcoming()
     }
     func clearUpcoming() {
@@ -541,6 +550,7 @@ import MediaPlayer
         queue = Array(queue.prefix(index+1))
         original = queue
         shuffled = false
+        queuedAhead = 0
         reloadUpcoming()
     }
     func cycleRepeat() {
@@ -935,9 +945,18 @@ import MediaPlayer
         if seconds > 3 || index == 0 { seek(0) }
         else { start(queue,at:index-1) }
     }
+    /// "Add to queue" and the swipe. (build 47) The song plays next: after the one playing and after anything queued
+    /// before it, ahead of the rest of the album or playlist. It used to go to the very end, so on a long album it
+    /// seemed that queueing did nothing.
     func append(_ t:Song) {
-        if audio.currentItem == nil { begin([t],at:0,from:"Queue") }
-        else { queue.append(t); original.append(t); fill() }
+        guard audio.currentItem != nil else { begin([t],at:0,from:"Queue"); return }
+        let ahead = queuedAhead
+        queue.insert(t, at:min(queue.count, index + 1 + ahead))
+        if !shuffled { original = queue }
+        else if let i = original.firstIndex(where: { $0.id == current?.id }) { original.insert(t, at:min(original.count, i + 1 + ahead)) }
+        else { original.append(t) }
+        queuedAhead = ahead + 1
+        reloadUpcoming()
     }
 }
 

@@ -74,6 +74,21 @@ import Foundation
         let lrc = BrewFiles.lyricModel("[ar:Simo]\n[00:01.50]First line\n[00:04.00]<00:04.00>Second <00:04.50>line\n")
         precondition(((lrc?["model"] as? [String:Any])?["lines"] as? [[String:Any]])?.count == 2)
         precondition(BrewFiles.parseFileName("03 - Simo - Pink Skies.mp3",knownArtist:"").title == "Pink Skies")
+        // build 47: a song's place on its album, when the tags don't say
+        precondition(BrewFiles.leadingNumber("03 - Simo - Pink Skies.mp3") == (3,0))
+        precondition(BrewFiles.leadingNumber("7. Miles Away.flac") == (7,0))
+        precondition(BrewFiles.leadingNumber("12_Outro.m4a") == (12,0))
+        precondition(BrewFiles.leadingNumber("2-05 Second Disc.mp3") == (5,2))
+        precondition(BrewFiles.leadingNumber("1.11 Eleven.mp3") == (11,1))
+        precondition(BrewFiles.leadingNumber("1 - 2 Step.mp3") == (1,0))
+        precondition(BrewFiles.leadingNumber("1999.mp3") == (0,0))
+        precondition(BrewFiles.leadingNumber("100 Miles.mp3") == (0,0))
+        precondition(BrewFiles.leadingNumber("21 Guns.mp3") == (21,0))   // can't be told from a track number: tags win when the file has them
+        precondition(BrewFiles.leadingNumber("7.mp3") == (0,0))
+        precondition(BrewFiles.leadingNumber("Miles Away.mp3") == (0,0))
+        precondition(BrewFiles.firstNumber("3/12") == 3 && BrewFiles.firstNumber(" 07 ") == 7 && BrewFiles.firstNumber("x") == 0)
+        let numbered = try JSONDecoder().decode(Song.Meta.self,from:Data(#"{"title":"A","trackNo":"4/10","discNo":2}"#.utf8))
+        precondition(numbered.track == 4 && numbered.disc == 2)
         // playlist pictures: data.coverId (PC) wins over cover; odd data never breaks decoding
         let mixes = try JSONDecoder().decode([Mix].self,from:Data(#"[{"id":"a","name":"A","ids":[],"cover":"c1","data":{"coverId":"c2"}},{"id":"b","name":"B","ids":[],"cover":"c3","data":"x"}]"#.utf8))
         precondition(mixes[0].picture == "c2" && mixes[1].picture == "c3")
