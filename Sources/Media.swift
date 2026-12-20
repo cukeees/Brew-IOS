@@ -1,4 +1,6 @@
 import Combine
+import CryptoKit
+import UniformTypeIdentifiers
 import SwiftUI
 import AVFoundation
 import UIKit
@@ -51,6 +53,7 @@ struct BrewMovie:View {
     @ObservedObject var clock:PlaybackProgress
     // The song whose cover glows softly around the video (the full-screen player).
     var glow:Song? = nil
+    var localMovie:URL? = nil
     @EnvironmentObject var p:Player
     @Environment(\.scenePhase) private var phase
     @State private var movieAspect: CGFloat = 16.0 / 9.0
@@ -97,6 +100,7 @@ struct BrewMovie:View {
             return
         }
         #endif
+        if let localMovie { film.replaceCurrentItem(with:AVPlayerItem(url:localMovie)); return }
         let url = API.root.appendingPathComponent("m/v/"+key+(light ? ".m" : ""))
         let cookies = HTTPCookieStorage.shared.cookies(for:url) ?? []
         let asset = AVURLAsset(url:url,options:[AVURLAssetHTTPCookiesKey:cookies])
@@ -131,5 +135,46 @@ struct BrewMovie:View {
         if !p.playing { film.pause(); return }
         let rate = p.speed * (abs(drift)>0.12 ? (drift>0 ? 1.035 : 0.965) : 1)
         if film.rate != rate { film.rate = rate }
+    }
+}
+
+// Videos are private copies on this phone. Never use a server key as a path.
+@MainActor final class PhoneVideos:ObservableObject {
+    static let shared = PhoneVideos()
+    @Published var revision = 0
+    private func dest(_ id:String,_ account:Int) -> URL {
+        let name = SHA256.hash(data:Data("\(account):\(id)".utf8)).map { String(format:"%02x",$0) }.joined()
+        return BrewFiles.folder.appendingPathComponent("videos").appendingPathComponent(name+".mp4")
+    }
+    func url(_ id:String,_ account:Int?) -> URL? {
+        guard let account else { return nil }
+        let file = dest(id,account)
+        return FileManager.default.fileExists(atPath:file.path) ? file : nil
+    }
+    func unlink(_ id:String,_ account:Int) throws {
+        let file = dest(id,account)
+        if FileManager.default.fileExists(atPath:file.path) {
+            try FileManager.default.removeItem(at:file)
+            revision &+= 1
+        }
+    }
+    func link(_ source:URL,_ id:String,_ account:Int) async throws {
+        let file = dest(id,account)
+        try await Task.detached(priority:.utility) {
+            let scoped = source.startAccessingSecurityScopedResource()
+            defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+            guard source.pathExtension.lowercased() == "mp4" else { throw CocoaError(.fileReadCorruptFile) }
+            let fm = FileManager.default, dir = file.deletingLastPathComponent()
+            try fm.createDirectory(at:dir,withIntermediateDirectories:true)
+            let tmp = dir.appendingPathComponent(UUID().uuidString+".mp4")
+            defer { try? fm.removeItem(at:tmp) }
+            try fm.copyItem(at:source,to:tmp)
+            let asset = AVURLAsset(url:tmp)
+            guard try await asset.load(.isPlayable),
+                  !(try await asset.loadTracks(withMediaType:.video)).isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+            if fm.fileExists(atPath:file.path) { _ = try fm.replaceItemAt(file,withItemAt:tmp) }
+            else { try fm.moveItem(at:tmp,to:file) }
+        }.value
+        revision &+= 1
     }
 }

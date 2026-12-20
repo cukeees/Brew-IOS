@@ -17,6 +17,7 @@ struct NowPlaying: View {
             }
     }
     @State private var mode = 0
+    @ObservedObject private var movies = PhoneVideos.shared
     @AppStorage("brewVideo") private var video = true
     @State private var saveQueue = false
     @ObservedObject private var together = Together.shared // (build 33)
@@ -118,10 +119,11 @@ struct NowPlaying: View {
         p.route = "card:" + id
     }
     @ViewBuilder private func media(_ t:Song) -> some View {
-        if video, let key = t.video, !key.isEmpty {
+        let local = movies.url(t.id,p.accountID)
+        if video, let key = local?.lastPathComponent ?? t.video, !key.isEmpty {
             // The video runs edge to edge and melts into the background (no box around it).
-            BrewMovie(key:key,mobile:p.mobileVideos.contains(key),offset:t.m.videoOffset ?? 0,clock:p.progress,glow:t)
-                .id(key).padding(.horizontal,-22).padding(.vertical,10)
+            BrewMovie(key:key,mobile:local == nil && p.mobileVideos.contains(key),offset:local == nil ? (t.m.videoOffset ?? 0) : 0,clock:p.progress,glow:t,localMovie:local)
+                .id(key + String(movies.revision)).padding(.horizontal,-22).padding(.vertical,10)
         } else if vinyl {
             VinylCover(song:t,playing:p.playing).padding(.horizontal,8).padding(.vertical,14).id(t.id)
                 .transition(.opacity.combined(with:.scale(scale:0.92)))
@@ -233,7 +235,7 @@ struct NowPlaying: View {
                 .accessibilityLabel("Nightstand clock")
                 .fullScreenCover(isPresented:$nightstand) { Nightstand().environmentObject(p) }
             Spacer()
-            if p.current?.video != nil {
+            if let song = p.current, song.video != nil || movies.url(song.id,p.accountID) != nil {
                 Button { video.toggle(); mode = 0 } label: {
                     Image(systemName:video ? "film.fill" : "film").foregroundStyle(video ? Color.rose : Color.cream)
                         .frame(width:44,height:44)
@@ -274,6 +276,7 @@ struct LyricView: View {
     @State private var lines = [Lyrics.Line]()
     @State private var synced = false
     @State private var status = "Loading lyrics…"
+    @State private var lyricRevision = 0
     @State private var foundOn:String?
     private func adjust(_ delta:Double) {
         offsetAdjust = max(-10,min(10,((offsetAdjust + delta)*10).rounded()/10))
@@ -287,16 +290,27 @@ struct LyricView: View {
         status = "Looking for lyrics…"
         var parts = URLComponents()
         parts.path = "/api/lookup-lyrics"
-        parts.queryItems = MyMusic.isLocal(song.id) || BrewFiles.isCloud(song.id)
-            ? [URLQueryItem(name:"title",value:song.title),URLQueryItem(name:"artist",value:song.artist)]
-            : [URLQueryItem(name:"id",value:song.id)]
+        parts.queryItems = [URLQueryItem(name:"title",value:song.title),URLQueryItem(name:"artist",value:song.artist)]
+        if let path = parts.string, let data = try? await API.call(path + "&hint=1"),
+           let json = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+           let lrc = json["lrc"] as? String, let parsed = BrewFiles.lyricModel(lrc),
+           let raw = try? JSONSerialization.data(withJSONObject:parsed),
+           let timed = try? JSONDecoder().decode(Lyrics.self,from:raw).model,
+           timed.synced == true, !timed.lines.isEmpty {
+            guard !Task.isCancelled else { return }
+            foundOn = nil
+            load(timed.lines,timed:true)
+            return
+        }
+        guard !Task.isCancelled else { return }
         guard let path = parts.string, let data = try? await API.call(path),
               let hit = try? JSONDecoder().decode(Found.self,from:data),
               let text = hit.text?.trimmingCharacters(in:.whitespacesAndNewlines), !text.isEmpty else {
             status = "No lyrics found"; foundOn = nil; return
         }
         let rows = text.components(separatedBy:.newlines).map { Lyrics.Line(start:nil,text:$0) }
-        foundOn = "Not synced · found on " + (hit.src == "lrclib" ? "LRCLIB" : "Genius")
+        guard !Task.isCancelled else { return }
+        foundOn = "Unsynced lyrics"
         load(rows,timed:false)
     }
 
@@ -469,6 +483,9 @@ struct LyricView: View {
                 if let foundOn { Text(foundOn).font(.brew(12)).foregroundStyle(Color.latte).padding(.top,6) }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for:Notification.Name("BrewLyricsImported"))) { note in
+            if note.object as? String == song.id { lyricRevision &+= 1 }
+        }
         .onChange(of:progress.time) { locate(offset) }
         .onChange(of:offset) { locate(offset) }
         .task(id:synced && p.playing && scene == .active && !reduceLyrics) {
@@ -484,7 +501,8 @@ struct LyricView: View {
                 catch { return }
             }
         }
-        .task {
+        .task(id:lyricRevision) {
+            foundOn = nil
             offsetAdjust = UserDefaults.standard.double(forKey:"lyric-offset-"+song.id)
             do {
                 if p.preview {
@@ -508,6 +526,7 @@ struct LyricView: View {
                 // Downloaded lyrics when there's no internet.
                 let data:Data
                 if let mine = TempSongs.lyrics[song.id] ?? MyMusic.lyrics(song.id) { data = mine }
+                else if MyMusic.isLocal(song.id) { await lookUp(); return }
                 else { do { data = try await API.call(API.lyricsPath(song.id)) }
                 catch {
                     guard let local = Downloads.localLyrics(song.id) else { throw error }
@@ -519,7 +538,7 @@ struct LyricView: View {
                 // (6.9) No lyrics on the song: show what Genius (or LRCLIB) has, like the website and the
                 // computer app do. Shown only, never saved onto the song, and never timed.
                 if lines.isEmpty { await lookUp() }
-            } catch { status = error.localizedDescription }
+            } catch { if !Task.isCancelled { await lookUp() } }
         }
     }
 }

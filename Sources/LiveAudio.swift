@@ -19,10 +19,11 @@ final class LiveRing {
     private var read = 0, count = 0          // in samples (two per frame)
     private var lock = os_unfair_lock()
     init(seconds:Double = 6) { data = [Int16](repeating:0,count:Int(48000 * seconds) * 2) }
-    func write(_ p:UnsafePointer<Int16>,frames:Int) {
+    func write(_ p:UnsafePointer<Int16>,frames:Int,epoch expected:Int) {
         os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
+        guard expected == epoch else { return }
         let n = frames * 2, cap = data.count
-        if n >= cap { read = 0; count = 0; return }
+        if n > cap { return }
         if count + n > cap { let drop = count + n - cap; read = (read + drop) % cap; count -= drop } // too much waiting: oldest goes
         var w = (read + count) % cap
         data.withUnsafeMutableBufferPointer { d in for i in 0..<n { d[w] = p[i]; w += 1; if w == cap { w = 0 } } }
@@ -37,21 +38,17 @@ final class LiveRing {
         if got < want { for i in got..<want { p[i] = 0 } }
         return got / 2
     }
+    private var epoch = 0
+    var generation:Int { os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }; return epoch }
     var frames:Int { os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }; return count / 2 }
-    /// Keeps at most `frames` frames waiting (the newest), so a slow start never turns into a growing delay.
-    func trim(to frames:Int) {
-        os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }
-        let keep = frames * 2
-        if count > keep { read = (read + count - keep) % data.count; count = keep }
-    }
-    func clear() { os_unfair_lock_lock(&lock); read = 0; count = 0; os_unfair_lock_unlock(&lock) }
+    func clear() { os_unfair_lock_lock(&lock); epoch &+= 1; read = 0; count = 0; os_unfair_lock_unlock(&lock) }
 }
 
 final class BrewAudioDevice:NSObject,RTCAudioDevice {
     static let shared = BrewAudioDevice()
     static let rate = 48000.0
     /// What the host's player plays, waiting to be sent (filled by LiveTap).
-    let outgoing = LiveRing()
+    let outgoing = LiveRing(seconds:10)
 
     private var adm:RTCAudioDeviceDelegate?  // kept strongly: read on the sound threads (released in terminateDevice)
     private var engine:AVAudioEngine?
@@ -61,7 +58,8 @@ final class BrewAudioDevice:NSObject,RTCAudioDevice {
     private let recQueue = DispatchQueue(label:"brew.live.send",qos:.userInteractive)
     private var recChunk = UnsafeMutablePointer<Int16>.allocate(capacity:480 * 2)
     private var recSent:Int64 = 0
-    private var starving = true
+    private var gate = LiveGate()
+    private var generation = 0
     private var recStart:UInt64 = 0
     private var interruption:NSObjectProtocol?
 
@@ -139,7 +137,7 @@ final class BrewAudioDevice:NSObject,RTCAudioDevice {
     func initializeRecording() -> Bool { isRecordingInitialized = true; return true }
     func startRecording() -> Bool {
         if isRecording { return true }
-        outgoing.clear(); starving = true
+        gate = LiveGate(); generation = outgoing.generation
         recSent = 0; recStart = DispatchTime.now().uptimeNanoseconds
         let t = DispatchSource.makeTimerSource(flags:.strict,queue:recQueue)
         t.schedule(deadline:.now(),repeating:.milliseconds(10),leeway:.milliseconds(1))
@@ -154,16 +152,22 @@ final class BrewAudioDevice:NSObject,RTCAudioDevice {
         // as many 10 ms pieces as the wall clock says are due (a late timer catches up, it never drifts)
         let due = Int64((DispatchTime.now().uptimeNanoseconds - recStart) / 10_000_000) + 1
         var n = 0
-        while recSent < due && n < 20 {
-            // (build 32) iOS hands a song's sound to the tap in bursts, ahead of time. Dropping everything above 150 ms
-            // (as before) threw whole chunks away: the sound jumped (sped up, choppy). Now up to 4 s may wait.
-            if outgoing.frames > 192000 { outgoing.trim(to:48000) }
-            // (build 35) a quarter second is kept in hand. The song's sound arrives in uneven chunks; sending the moment
-            // a few samples were there ran dry between chunks (little gaps, the "glitching"). After running dry, or a
-            // pause, sending starts again once a quarter second has gathered.
-            if starving { if outgoing.frames >= 12000 { starving = false } }
-            if starving { memset(recChunk,0,480 * 4) }
-            else if outgoing.read(into:recChunk,frames:480) < 480 { starving = true }
+        if due - recSent > 4 { recSent = due - 1 }
+        while recSent < due && n < 4 {
+            let current = outgoing.generation
+            if current != generation { gate = LiveGate(); generation = current }
+            let buffered = outgoing.frames
+            if gate.ready(buffered) {
+                _ = outgoing.read(into:recChunk,frames:480)
+            } else {
+                memset(recChunk,0,480 * 4)
+            }
+            if recSent % 500 == 499 {
+                let missed = gate.underruns, target = gate.target
+                DispatchQueue.global(qos:.utility).async {
+                    NSLog("Brew live: queued=%d ms, reserve=%d ms, underruns=%d",buffered/48,target/48,missed)
+                }
+            }
             var flags = AudioUnitRenderActionFlags()
             var stamp = AudioTimeStamp()
             stamp.mSampleTime = Double(recSent * 480)
@@ -173,7 +177,7 @@ final class BrewAudioDevice:NSObject,RTCAudioDevice {
             _ = adm.deliverRecordedData(&flags,&stamp,1,480,&abl,nil,nil)
             recSent += 1; n += 1
         }
-        if recSent < due { recSent = due } // more than 200 ms late (the phone was busy): skip, don't pile up
+        
     }
 }
 
@@ -184,7 +188,15 @@ enum LiveTap {
     private static var _current:ObjectIdentifier?
     private static var _on = false
     static var on:Bool { get { os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }; return _on } set { os_unfair_lock_lock(&lock); _on = newValue; os_unfair_lock_unlock(&lock); if !newValue { BrewAudioDevice.shared.outgoing.clear() } } }
-    static func setCurrent(_ item:AVPlayerItem?) { os_unfair_lock_lock(&lock); _current = item.map(ObjectIdentifier.init); os_unfair_lock_unlock(&lock) }
+    static func setCurrent(_ item:AVPlayerItem?) {
+        let next = item.map(ObjectIdentifier.init)
+        os_unfair_lock_lock(&lock)
+        if next != _current {
+            _current = next
+            if _on { BrewAudioDevice.shared.outgoing.clear() }
+        }
+        os_unfair_lock_unlock(&lock)
+    }
     static func sends(_ id:ObjectIdentifier) -> Bool { os_unfair_lock_lock(&lock); defer { os_unfair_lock_unlock(&lock) }; return _on && _current == id }
 
     /// What one tap keeps: its song, and the converter from the song's format to 48 kHz 16-bit stereo.
@@ -230,6 +242,8 @@ enum LiveTap {
                 // the song's own sound passes on unchanged; a copy goes to the friends when this song is the one playing
                 guard MTAudioProcessingTapGetSourceAudio(tap,frames,bufferList,flagsOut,nil,framesOut) == noErr else { return }
                 let box = Unmanaged<Box>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+                let stream = BrewAudioDevice.shared.outgoing
+                let epoch = stream.generation
                 guard LiveTap.sends(box.item), let conv = box.converter, let inF = box.inFormat, let out = box.out,
                       let input = AVAudioPCMBuffer(pcmFormat:inF,bufferListNoCopy:bufferList,deallocator:nil) else { return }
                 input.frameLength = AVAudioFrameCount(framesOut.pointee)
@@ -240,7 +254,7 @@ enum LiveTap {
                     if given { status.pointee = .noDataNow; return nil }
                     given = true; status.pointee = .haveData; return input
                 }
-                if out.frameLength > 0, let p = out.int16ChannelData?[0] { BrewAudioDevice.shared.outgoing.write(p,frames:Int(out.frameLength)) }
+                if out.frameLength > 0, let p = out.int16ChannelData?[0] { stream.write(p,frames:Int(out.frameLength),epoch:epoch) }
             })
         // Apple changed this function's last argument: older SDKs (Xcode 16) hand back an Unmanaged tap, the iOS 26 SDK
         // (Xcode 26, used for TestFlight) hands back the tap itself.
@@ -263,5 +277,35 @@ enum LiveTap {
         let mix = AVMutableAudioMix()
         mix.inputParameters = [params]
         item.audioMix = mix
+    }
+}
+ 
+// The tap can deliver several seconds in a burst. Never drop a full burst just
+// because more than four seconds are waiting. Re-prime only after a real gap.
+struct LiveGate {
+    private(set) var target = 36_000
+    private(set) var underruns = 0
+    private var priming = true
+    private var waited = 0
+    private var stable = 0
+    mutating func ready(_ frames:Int) -> Bool {
+        if !priming && frames < 480 {
+            priming = true
+            underruns += 1
+            target = min(96_000, target + 24_000)
+            stable = 0
+        }
+        if priming {
+            if frames >= 480 { waited += 1 }
+            guard frames >= target || (frames >= 480 && waited >= 210) else { return false }
+            priming = false
+            waited = 0
+        }
+        stable += 1
+        if stable >= 1500 {
+            target = max(36_000, target - 12_000)
+            stable = 0
+        }
+        return true
     }
 }

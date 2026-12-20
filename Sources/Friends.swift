@@ -557,7 +557,16 @@ struct ProfileScreen:View {
     private var shareTries = [String:Int]()
     private var files = [String:String]()
     private var fetching = Set<String>()
-    private var sharing = Set<String>(), shareFailed = [String:Date]()
+    private var shareFailed = [String:Date]()
+    private var activeCopy:Task<Void,Never>?
+    private var activeFP:String?
+    private var uploadID = UUID()
+    private func cancelShare() {
+        uploadID = UUID()
+        activeCopy?.cancel()
+        activeCopy = nil
+        activeFP = nil
+    }
     private var extraFor = ""
     private var extrasDone = Set<String>(), firstSeen = [String:Date]()
     /// (6.10) what cukees.com allows for one shared copy (it says so with every answer)
@@ -631,10 +640,12 @@ struct ProfileScreen:View {
                 if !host { follow(p,s,t,a,now:j["now"] as? Double ?? Date().timeIntervalSince1970 * 1000,rid:rid,xfp:j["xfp"] as? String) }
                 else if !otherDevice {
                     // (build 35) with friends in the session the copies go up at once, not only after someone asked
-                    if (j["needLive"] as? Bool ?? false) || members.count > 1 { shareCopies(p,s,rid:rid) }
+                    if members.count > 1 || (j["needLive"] as? Bool ?? false) {
+                        shareCopies(p,s,rid:rid)
+                    } else { cancelShare() }
                     if members.count > 1, let fp = s["fp"] as? String { sendExtras(p,fp:fp,key:nk(t) + "|" + nk(a),rid:rid) }
                 }
-            } else { song = ""; missing = false; copy = false }
+            } else { cancelShare(); song = ""; missing = false; copy = false }
             // (build 33) the copy streams but doesn't play (slow Wi-Fi): fetch the whole file, live sound meanwhile
             let curFp = (j["song"] as? [String:Any])?["fp"] as? String ?? ""
             let hostPlays = (j["song"] as? [String:Any])?["playing"] as? Bool ?? false
@@ -659,7 +670,7 @@ struct ProfileScreen:View {
             let cur = (j["song"] as? [String:Any])?["fp"] as? String ?? ""
             if host { LiveHost.shared.sync(room:rid,canLive:(j["canLive"] as? Bool ?? false) && !otherDevice,need:(j["needLive"] as? Bool ?? false) && (files[cur] == nil || (j["wantLive"] as? Bool ?? false))) } // (build 27) friends hear this iPhone; (build 31) only while one needs it
         } catch let e as NSError where e.code == 409 && host {
-            if !otherDevice { otherDevice = true; LiveHost.shared.stop(tell:false) } // another of my devices hosts: just look
+            if !otherDevice { otherDevice = true; cancelShare(); LiveHost.shared.stop(tell:false) } // another of my devices hosts: just look
         } catch {
             let code = (error as NSError).code
             if code == 404 || code == 403 {
@@ -820,27 +831,50 @@ struct ProfileScreen:View {
     /// (build 32) hosting from this iPhone: upload the song that plays (and the next one) for friends without it.
     private func shareCopies(_ p:Player,_ s:[String:Any],rid:String) {
         let jobs:[(String?,Song?)] = [(s["fp"] as? String,p.current),(((s["next"] as? [String:Any])?["fp"]) as? String,p.queue.indices.contains(p.index + 1) ? p.queue[p.index + 1] : nil)]
-        for (fp,song) in jobs {
-            guard let fp, let song, files[fp] == nil, !sharing.contains(fp), Date() > (shareFailed[fp] ?? .distantPast) else { continue }
+        guard songFpKey(p.current) == nk(s["title"] as? String ?? "") + "|" + nk(s["artist"] as? String ?? "") else { return }
+        let current = jobs[0].0
+        if let active = activeFP {
+            if active == current || (active == jobs[1].0 && current.flatMap({ files[$0] }) != nil) { return }
+            cancelShare()
+        }
+        for (index,job) in jobs.enumerated() {
+            let (fp,song) = job
+            if index == 1 {
+                guard let current, files[current] != nil,
+                      let nx = s["next"] as? [String:Any],
+                      songFpKey(song) == nk(nx["title"] as? String ?? "") + "|" + nk(nx["artist"] as? String ?? "") else { return }
+            }
+            guard let fp, let song, files[fp] == nil, Date() > (shareFailed[fp] ?? .distantPast) else { continue }
             let tries = shareTries[fp] ?? 0
             let local = MyMusic.shared.file(song.id) ?? Downloads.shared.file(song.id)?.url
             // (6.10) at most 70 MB and 10 minutes per copy (the numbers come from cukees.com); anything else plays as live sound
             let length = fp == (s["fp"] as? String) ? p.duration : (song.m.duration ?? 0)
             guard length <= limSeconds else { shareFailed[fp] = Date().addingTimeInterval(300); continue }
             guard let local, let size = (try? FileManager.default.attributesOfItem(atPath:local.path))?[.size] as? Int, size > 0, size <= limBytes else { shareFailed[fp] = Date().addingTimeInterval(300); continue } // not on this phone: live sound plays instead
-            sharing.insert(fp)
+            activeFP = fp
             let ext = local.pathExtension.lowercased()
             let type = ["mp3":"audio/mpeg","m4a":"audio/mp4","aac":"audio/aac","flac":"audio/flac","wav":"audio/wav","aif":"audio/aiff","aiff":"audio/aiff","caf":"audio/x-caf","mp4":"audio/mp4","alac":"audio/mp4"][ext] ?? "audio/mpeg"
             var req = URLRequest(url:URL(string:"/api/together/\(rid)/file?fp=" + (fp.addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? fp) + "&dur=\(Int(length.rounded()))",relativeTo:API.root)!.absoluteURL)
             req.httpMethod = "PUT"; req.setValue("1",forHTTPHeaderField:"X-Brew"); req.setValue(type,forHTTPHeaderField:"Content-Type")
-            Task {
-                defer { sharing.remove(fp) }
+            req.networkServiceType = .background
+            let token = UUID()
+            uploadID = token
+            activeCopy = Task(priority:.utility) {
+                defer {
+                    if self.uploadID == token { self.activeFP = nil; self.activeCopy = nil }
+                }
                 let code = ((try? await URLSession.shared.upload(for:req,fromFile:local))?.1 as? HTTPURLResponse)?.statusCode ?? 0
                 // (build 33) a dropped connection is tried again soon; only a real "no" waits five minutes
-                if code == 200 { shareTries[fp] = nil }
+                guard !Task.isCancelled, token == uploadID, id == rid, host, !otherDevice else { return }
+                if code == 200 {
+                    shareTries[fp] = nil
+                    shareFailed[fp] = Date().addingTimeInterval(3)
+                    poke()
+                }
                 else if [400,403,413,415].contains(code) || tries >= 5 { shareFailed[fp] = Date().addingTimeInterval(300) }
                 else { shareTries[fp] = tries + 1; shareFailed[fp] = Date().addingTimeInterval([2,5,12,25,40][min(tries,4)]) }
             }
+            return
         }
     }
     /// (build 35) The host's phone tells the session the moment something happens (pause, play, a jump, another song),
@@ -896,7 +930,7 @@ struct ProfileScreen:View {
     }
     private func endCopies() {
         xSent = ""
-        copy = false; files = [:]; extraFor = ""; sharing.removeAll(); shareFailed.removeAll(); shareTries.removeAll()
+        copy = false; files = [:]; extraFor = ""; cancelShare(); shareFailed.removeAll(); shareTries.removeAll()
         bridge.removeAll(); bridging = false; slowSince = nil; reload = ""; wantFp = ""; gettingPart = -1; liveFallback = false; slowNet = false; slowHits = 0; waitSince = nil; localCopy.removeAll(); fetchFailed.removeAll(); members = []; hostId = 0
         player?.dropSessionCopy() // (build 39) the host's song is gone from the player, not only paused
         extrasDone.removeAll(); firstSeen.removeAll(); nudgedAt = .distantPast; lag = 0.1; mineCount = -1

@@ -1,5 +1,6 @@
 import UIKit
 import SwiftUI
+import UniformTypeIdentifiers
 import UIKit.UIGestureRecognizerSubclass
 
 extension Color {
@@ -262,6 +263,9 @@ struct SongMenu: View {
     @EnvironmentObject var p:Player
     @Environment(\.brewMix) private var inMix
     let song:Song
+    @ObservedObject private var phoneMovies = PhoneVideos.shared
+    @State private var pickMovie = false
+    @State private var movieTarget:(String,Int)?
     @State private var removing = false
     @State private var newList = false
     var body: some View {
@@ -269,6 +273,19 @@ struct SongMenu: View {
             if song.id.hasPrefix("tog:") { // (build 33)
                 Button("The host's copy: this session only",systemImage:"person.2.fill") { p.note("This is the host's copy. It plays for this session only.") }
             } else {
+            if let account = p.accountID, !p.guest && !p.sample {
+                let linked = phoneMovies.url(song.id,account) != nil
+                Button(linked ? "Replace music video" : "Link MP4 video",systemImage:"film") {
+                    movieTarget = (song.id,account)
+                    pickMovie = true
+                }
+                if linked {
+                    Button("Unlink video",systemImage:"link.badge.minus") {
+                        do { try PhoneVideos.shared.unlink(song.id,account); p.note("Video unlinked") }
+                        catch { p.note("Couldn't unlink video") }
+                    }
+                }
+            }
             Button("Play next", systemImage:"text.insert") { p.playNext(song) }
             Button("Add to queue",systemImage:"text.append") { p.append(song); p.note("Added to queue") }
             // (build 32) playlists on the iPhone
@@ -296,6 +313,16 @@ struct SongMenu: View {
             }
             }
         } label: { Glyph("more").frame(width:44,height:44).contentShape(Rectangle()) }.accessibilityLabel("More for "+song.title)
+        .fileImporter(isPresented:$pickMovie,allowedContentTypes:[.mpeg4Movie]) { result in
+            guard let (id,account) = movieTarget, account == p.accountID, case .success(let file) = result else { return }
+            Task {
+                do {
+                    try await PhoneVideos.shared.link(file,id,account)
+                    UserDefaults.standard.set(true,forKey:"brewVideo")
+                    p.note("Music video linked on this iPhone")
+                } catch { p.note("Couldn't link video. Choose a playable MP4 and check free space.") }
+            }
+        }
         .sheet(isPresented:$newList) { NewPlaylistSheet(including:[song.id]).environmentObject(p) }
         .confirmationDialog("Remove \u{201C}\(song.title)\u{201D} from Brew?",isPresented:$removing,titleVisibility:.visible) {
             Button("Remove",role:.destructive) { p.removeOwn([song.id]) }
