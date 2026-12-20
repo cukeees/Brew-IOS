@@ -67,6 +67,7 @@ import CryptoKit
         var after = ""
         var art: [String:String]? = nil   // (6.3) fingerprint → the custom cover (picture hash) already shown here. Optional: older saved files decode as before
         var cloud: [CloudSong]? = nil     // (6.9) your cloud songs, kept so downloaded ones still show with no internet
+        var manualLyrics: [String:String]? = nil
         var room: CloudRoom? = nil        // (6.9) how full your cloud is
     }
 
@@ -299,6 +300,7 @@ import CryptoKit
         try? fm.removeItem(at:MyMusic.fileURL(item.file))
         try? fm.removeItem(at:MyMusic.lyricsFile(item.id))
         try? fm.removeItem(at:MyMusic.lyricsFile(item.id).appendingPathExtension("source"))
+        saved.manualLyrics = saved.manualLyrics?.filter { $0.value != item.id }
         try? PhoneVideos.shared.unlink(item.id,account)
         if let key = item.cover, !saved.items.contains(where: { $0.cover == key && $0.id != item.id }) {
             for large in [true,false] { try? fm.removeItem(at:MyMusic.folder.appendingPathComponent("covers/" + Downloads.safe(key) + (large ? ".jpg" : ".t.jpg"))) }
@@ -309,7 +311,7 @@ import CryptoKit
     nonisolated static let audioTypes: Set<String> = LocalUploadServer.audioTypes
     nonisolated static let lyricTypes: Set<String> = LocalUploadServer.lyricTypes.union(["json"])
     static var pickerTypes: [UTType] {
-        let base: [UTType] = [.audio,.folder,.plainText,.json]
+        let base: [UTType] = [.audio,.folder,.plainText,.json,.mpeg4Movie,.quickTimeMovie,.image]
         return base + ["lrc","flac","m4a"].compactMap { UTType(filenameExtension:$0) }
     }
     struct Report { var added = 0, same = 0, failed = 0, lyrics = 0, gone = 0 }
@@ -525,13 +527,11 @@ import CryptoKit
     }
 
     // Keep the original JSON in Files. Only changed, unambiguous matches update the library.
-    private func attach(_ url:URL,owner:Int) async -> Bool {
-        let json = url.pathExtension.lowercased() == "json"
+    private func lyricMatch(_ url:URL) -> String? {
         let stem = url.deletingPathExtension().lastPathComponent
         let clean = stem.replacingOccurrences(of:#"(?i)(?:[-_. (]+(?:lyrics?|synced|sync|karaoke|lrc|words?|timed|aligned|word-timing)[ )]*)+$"#,with:"",options:.regularExpression)
         let names = [stem,clean,(clean as NSString).deletingPathExtension == clean ? clean :
             (MyMusic.audioTypes.contains((clean as NSString).pathExtension.lowercased()) ? (clean as NSString).deletingPathExtension : clean)]
-        var match:String?
         for name in names {
             let base = MyMusic.nrm(name)
             if base.isEmpty { continue }
@@ -542,10 +542,50 @@ import CryptoKit
             let candidates = exact.isEmpty ? saved.items.filter {
                 MyMusic.nrm($0.title) == base || MyMusic.nrm($0.artist + $0.title) == base || MyMusic.nrm($0.title + $0.artist) == base
             } : exact
-            if candidates.count > 1 { return false }
-            if let item = candidates.first { match = item.id; break }
+            if candidates.count > 1 { return nil }
+            if let item = candidates.first { return item.id }
         }
-        guard let id = match else { return false }
+        return nil
+    }
+
+    // Manual selection always takes priority over a guess from a filename.
+    func linkExtra(_ url:URL,to id:String,owner:Int,cover:Bool) async throws {
+        while working && account == owner { try await Task.sleep(for:.milliseconds(120)) }
+        guard account == owner, saved.items.contains(where:{ $0.id == id }) else { throw CancellationError() }
+        working = true
+        defer { working = false }
+        if cover {
+            let key = "l_phone_" + UUID().uuidString
+            let ok = await Task.detached(priority:.userInitiated) {
+                guard let bytes = try? Data(contentsOf:url,options:.mappedIfSafe) else { return false }
+                return await MyMusic.saveCover(bytes,key:key)
+            }.value
+            guard ok, owner == account, let i = saved.items.firstIndex(where:{ $0.id == id }) else {
+                discardCover(key)
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            let old = saved.items[i].cover
+            saved.items[i].cover = key
+            if let old { discardCover(old) }
+        } else {
+            guard await attach(url,owner:owner,target:id) else { throw CocoaError(.fileReadCorruptFile) }
+            soon()
+        }
+        store()
+    }
+    private func discardCover(_ key:String) {
+        guard key.hasPrefix("l_phone_"), !saved.items.contains(where:{ $0.cover == key }) else { return }
+        for large in [true,false] {
+            if let url = BrewFiles.coverURL(key,large:large) { try? FileManager.default.removeItem(at:url) }
+        }
+    }
+
+    private func attach(_ url:URL,owner:Int,target:String? = nil) async -> Bool {
+        let json = url.pathExtension.lowercased() == "json"
+        let path = url.standardizedFileURL.path
+        let inboxKey = json && MyMusic.isInInbox(url) ? String(path.dropFirst(MyMusic.inbox.standardizedFileURL.path.count)) : nil
+        let assigned = inboxKey.flatMap { saved.manualLyrics?[$0] }
+        guard let id = target ?? assigned ?? lyricMatch(url), saved.items.contains(where:{ $0.id == id }) else { return false }
         let output = MyMusic.lyricsFile(id)
         let result = await Task.detached(priority:.utility) { () -> (Data,Data?)? in
             guard let info = try? url.resourceValues(forKeys:[.fileSizeKey,.isSymbolicLinkKey]),
@@ -554,7 +594,7 @@ import CryptoKit
             if json {
                 let marker = output.appendingPathExtension("source")
                 let digest = Data(SHA256.hash(data:bytes))
-                if (try? Data(contentsOf:marker)) == digest && FileManager.default.fileExists(atPath:output.path) { return nil }
+                if target == nil, (try? Data(contentsOf:marker)) == digest && FileManager.default.fileExists(atPath:output.path) { return nil }
                 guard let data = DesktopLyrics.parse(bytes) else { return nil }
                 return (data,digest)
             }
@@ -568,6 +608,10 @@ import CryptoKit
            let old = try? JSONDecoder().decode(Lyrics.self,from:previous).model,
            old.lines.contains(where:{ !($0.words ?? []).isEmpty }) { return false }
         guard (try? data.write(to:output,options:.atomic)) != nil else { return false }
+        if target != nil, let inboxKey {
+            if saved.manualLyrics == nil { saved.manualLyrics = [:] }
+            saved.manualLyrics?[inboxKey] = id
+        }
         if let digest { try? digest.write(to:output.appendingPathExtension("source"),options:.atomic) }
         NotificationCenter.default.post(name:Notification.Name("BrewLyricsImported"),object:id)
         saved.items[i].lyrics = true
@@ -648,6 +692,7 @@ import CryptoKit
             guard await MyMusic.saveCover(raw,key:key) else { continue }
             var old = Set<String>()
             for i in saved.items.indices where saved.items[i].fp == fp {
+                if saved.items[i].cover?.hasPrefix("l_phone_") == true { continue }
                 if let c = saved.items[i].cover, c != key { old.insert(c) }
                 saved.items[i].cover = key
             }
@@ -853,9 +898,9 @@ import CryptoKit
                 let options: [CFString:Any] = [kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,
                                                kCGImageSourceThumbnailMaxPixelSize:edge]
                 guard let cg = CGImageSourceCreateThumbnailAtIndex(source,0,options as CFDictionary),
-                      let jpg = UIImage(cgImage:cg).jpegData(compressionQuality:large ? 0.86 : 0.8) else { continue }
+                      let jpg = UIImage(cgImage:cg).jpegData(compressionQuality:large ? 0.86 : 0.8) else { if key.hasPrefix("l_phone_") { return false }; continue }
                 let url = MyMusic.folder.appendingPathComponent("covers/" + Downloads.safe(key) + (large ? ".jpg" : ".t.jpg"))
-                if (try? jpg.write(to:url,options:.atomic)) != nil { ok = true }
+                if (try? jpg.write(to:url,options:.atomic)) != nil { ok = true } else if key.hasPrefix("l_phone_") { return false }
             }
             return ok
         }.value

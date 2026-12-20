@@ -1,5 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import PhotosUI
+import CoreTransferable
+import AVFoundation
 
 // 6.0 — your account (username, password, closing it) and, for free accounts, your own music files.
 
@@ -140,6 +143,8 @@ struct MyMusicPanel:View {
     @ObservedObject private var mine = MyMusic.shared
     var big = false
     @State private var picking = false
+    @State private var photo:PhotosPickerItem?
+    @ObservedObject private var links = SongLinks.shared
     @State private var confirm = false
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
@@ -147,7 +152,7 @@ struct MyMusicPanel:View {
                 VStack(spacing:10) {
                     BrewArt.image("cup").resizable().scaledToFit().frame(width:96)
                     Text(mine.count == 0 ? "Add your music" : "Your music").font(.brew(24,"ExtraBold"))
-                    Text("Brew plays the music files you own: MP3, M4A, FLAC, WAV and more. Pick songs or whole folders from the Files app (iCloud Drive, On My iPhone, a USB drive…). Add .lrc files too and the lyrics follow along.")
+                    Text("Add songs or folders, then choose a song for each video, cover or lyric file.")
                         .font(.brew(14)).foregroundStyle(Color.latte).multilineTextAlignment(.center)
                 }.frame(maxWidth:.infinity).padding(.top,big ? 18 : 0)
             } else {
@@ -167,9 +172,25 @@ struct MyMusicPanel:View {
                 }
                 if !mine.importing.isEmpty { Text(mine.importing).font(.brew(13,"Bold")).foregroundStyle(Color.rose) }
                 Button { picking = true } label: {
-                    Label("Add from Files",systemImage:"folder.badge.plus").font(.brew(16,"ExtraBold")).frame(maxWidth:.infinity).padding(.vertical,12)
+                    Label("Add files",systemImage:"folder.badge.plus").font(.brew(16,"ExtraBold")).frame(maxWidth:.infinity).padding(.vertical,12)
                         .background(Color.rose,in:Capsule()).foregroundStyle(Color.roast).contentShape(Capsule())
-                }.buttonStyle(BrewPress()).disabled(!mine.importing.isEmpty) // (build 35) the whole pill takes the tap; not greyed out during a sync
+                }.buttonStyle(BrewPress()).disabled(links.busy || !mine.importing.isEmpty) // (build 35) the whole pill takes the tap; not greyed out during a sync
+                Text("Songs & folders  ·  JSON & LRC lyrics  ·  MP4 & MOV videos  ·  Cover images")
+                    .font(.brew(13,"Bold")).foregroundStyle(Color.latte).fixedSize(horizontal:false,vertical:true)
+                PhotosPicker(selection:$photo,matching:.any(of:[.videos,.images]),preferredItemEncoding:.current) {
+                    Label("Choose from Photos",systemImage:"photo.on.rectangle")
+                        .font(.brew(16,"ExtraBold")).frame(maxWidth:.infinity).padding(.vertical,12)
+                        .overlay(Capsule().stroke(Color.rose,lineWidth:2)).foregroundStyle(Color.rose)
+                }
+                .disabled(links.busy || mine.count == 0)
+                .onChange(of:photo) { _, item in
+                    guard let item else { return }
+                    photo = nil
+                    links.pick(item,player:p)
+                }
+                Text(mine.count == 0 ? "Add a local song first to link a video or cover." : "Use a video as a music video or a photo as cover art. Both stay on this iPhone.")
+                    .font(.brew(13)).foregroundStyle(Color.latte)
+                if links.busy { ProgressView("Preparing files…").tint(Color.rose) }
                 // (6.3) like foobar2000: the computer sends straight to this iPhone over Wi-Fi
                 Button { p.wifiOpen = true } label: { // (build 39) opened from the top of the app: this panel disappears when the first song arrives
                     Label("Copy from computer over Wi-Fi",systemImage:"wifi").font(.brew(16,"ExtraBold")).frame(maxWidth:.infinity).padding(.vertical,12)
@@ -196,8 +217,101 @@ struct MyMusicPanel:View {
         }
         .fileImporter(isPresented:$picking,allowedContentTypes:MyMusic.pickerTypes,allowsMultipleSelection:true) { result in
             guard case .success(let urls) = result, !urls.isEmpty else { return }
-            Task {
-                let r = await mine.add(urls)
+            links.files(urls,player:p)
+        }
+    }
+    private var syncText:String {
+        if let problem = mine.problem { return problem }
+        guard let at = mine.syncedAt else { return "Syncs your likes, playlists and lyrics" }
+        return "Synced " + at.formatted(.relative(presentation:.named))
+    }
+}
+
+// The Photos provider owns the received file only during the import callback.
+private struct PickedMovie: Transferable {
+    let url:URL
+    static var transferRepresentation:some TransferRepresentation {
+        FileRepresentation(importedContentType:.movie) { received in
+            let ext = received.file.pathExtension.lowercased()
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                .appendingPathExtension(["mp4","m4v"].contains(ext) ? ext : "mov")
+            try FileManager.default.copyItem(at:received.file,to:url)
+            return PickedMovie(url:url)
+        }
+    }
+}
+
+private final class SongExtra: Identifiable {
+    enum Kind:String { case cover = "cover", video = "video", lyrics = "lyrics" }
+    let id = UUID()
+    let url:URL, kind:Kind, owner:Int
+    let temporary:Bool, scoped:Bool
+    init(_ url:URL,_ kind:Kind,_ owner:Int,temporary:Bool = false) {
+        self.url = url
+        self.kind = kind
+        self.owner = owner
+        self.temporary = temporary
+        scoped = !temporary && url.startAccessingSecurityScopedResource()
+    }
+    deinit {
+        if scoped { url.stopAccessingSecurityScopedResource() }
+        if temporary { try? FileManager.default.removeItem(at:url) }
+    }
+    var label:String { temporary ? (kind == .cover ? "Photo from your library" : "Video from your library") : url.lastPathComponent }
+}
+
+@MainActor final class SongLinks:ObservableObject {
+    static let shared = SongLinks()
+    @Published private(set) var busy = false
+    @Published fileprivate var pending = [SongExtra]()
+    func pick(_ item:PhotosPickerItem,player p:Player,direct:String? = nil) {
+        guard !busy, let owner = p.accountID else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let extra:SongExtra
+                if direct != nil || item.supportedContentTypes.contains(where:{ $0.conforms(to:.movie) }) {
+                    guard let movie = try await item.loadTransferable(type:PickedMovie.self) else { throw CocoaError(.fileReadCorruptFile) }
+                    extra = SongExtra(movie.url,.video,owner,temporary:true)
+                } else {
+                    guard let data = try await item.loadTransferable(type:Data.self) else { throw CocoaError(.fileReadCorruptFile) }
+                    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                    try await Task.detached { try data.write(to:url,options:.atomic) }.value
+                    extra = SongExtra(url,.cover,owner,temporary:true)
+                }
+                guard owner == p.accountID else { return }
+                if let direct { try await link(extra,to:direct,player:p) }
+                else { pending = [extra] }
+            } catch { p.note("Couldn't open that photo or video. Check iCloud and free space.") }
+        }
+    }
+
+    func files(_ urls:[URL],player p:Player) {
+        guard !busy, let owner = p.accountID else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            var ordinary = [URL](), extras = [SongExtra]()
+            for url in urls {
+                let ext = url.pathExtension.lowercased()
+                if url.hasDirectoryPath { ordinary.append(url) }
+                else if ext == "json" { extras.append(SongExtra(url,.lyrics,owner)) }
+                else if ["mov","mp4","m4v"].contains(ext) {
+                    let movie = SongExtra(url,.video,owner)
+                    // Audio-only MPEG-4 files still belong in the music library.
+                    if ext == "mp4", let tracks = try? await AVURLAsset(url:url).loadTracks(withMediaType:.video), tracks.isEmpty {
+                        ordinary.append(url)
+                    } else { extras.append(movie) }
+                } else if UTType(filenameExtension:ext)?.conforms(to:.image) == true {
+                    extras.append(SongExtra(url,.cover,owner))
+                } else { ordinary.append(url) }
+            }
+            guard owner == p.accountID else { return }
+            let mine = MyMusic.shared
+            if !ordinary.isEmpty {
+                let r = await mine.add(ordinary)
+                guard owner == p.accountID else { return }
                 p.applyOwn()
                 var parts = [String]()
                 if r.added > 0 { parts.append("Added \(r.added) \(r.added == 1 ? "song" : "songs")") }
@@ -207,11 +321,131 @@ struct MyMusicPanel:View {
                 p.note(parts.isEmpty ? "Nothing new to add" : parts.joined(separator:" · "))
                 if r.added > 0 { Haptics.success() }
             }
+            guard !extras.isEmpty else { return }
+            guard mine.count > 0 else { p.note("Add a local song first, then select the file again."); return }
+            pending = extras
         }
     }
-    private var syncText:String {
-        if let problem = mine.problem { return problem }
-        guard let at = mine.syncedAt else { return "Syncs your likes, playlists and lyrics" }
-        return "Synced " + at.formatted(.relative(presentation:.named))
+
+    fileprivate func link(_ extra:SongExtra,to id:String,player p:Player) async throws {
+        guard extra.owner == p.accountID else { throw CancellationError() }
+        if extra.kind == .video {
+            try await PhoneVideos.shared.link(extra.url,id,extra.owner)
+            UserDefaults.standard.set(true,forKey:"brewVideo")
+        } else {
+            try await MyMusic.shared.linkExtra(extra.url,to:id,owner:extra.owner,cover:extra.kind == .cover)
+            p.applyOwn()
+        }
+        Haptics.success()
+        p.note("Linked \(extra.kind.rawValue) to \(p.catalog.lookup[id]?.title ?? "song")")
+    }
+}
+
+// The empty Home panel disappears when the first audio file in a mixed selection arrives.
+struct SongLinkPresenter:ViewModifier {
+    @EnvironmentObject private var p:Player
+    @ObservedObject private var links = SongLinks.shared
+    func body(content:Content) -> some View {
+        content.sheet(isPresented:Binding(get:{ !links.pending.isEmpty },set:{ if !$0 { links.pending = [] } })) {
+            SongLinkSheet().environmentObject(p).presentationDetents([.medium,.large])
+                .presentationDragIndicator(.visible).presentationBackground(Color.roast)
+        }
+    }
+}
+
+private struct SongLinkSheet:View {
+    @EnvironmentObject private var p:Player
+    @ObservedObject private var links = SongLinks.shared
+    @ObservedObject private var mine = MyMusic.shared
+    @State private var query = ""
+    @State private var saving = false
+    @State private var replacing:MyMusic.Item?
+    @State private var failure:String?
+    @FocusState private var focused:Bool
+
+    private var matches:[MyMusic.Item] {
+        let words = query.split(whereSeparator:{ $0.isWhitespace }).map { BrewFiles.nrm(String($0)) }.filter { !$0.isEmpty }
+        if words.isEmpty { return mine.saved.items }
+        return mine.saved.items.filter { item in
+            let text = BrewFiles.nrm([item.title,item.artist,item.album,item.origin].joined(separator:" "))
+            return words.allSatisfy { text.contains($0) }
+        }
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:12) {
+            if let extra = links.pending.first {
+                HStack {
+                    Text("Link \(extra.kind.rawValue) to a song").font(.brew(20,"ExtraBold"))
+                    Spacer()
+                    Button("Cancel") { links.pending = [] }
+                }
+                HStack {
+                    Text(extra.label).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    if links.pending.count > 1 { Button("Skip (\(links.pending.count) left)") { advance() } }
+                }.font(.brew(13)).foregroundStyle(Color.latte)
+                HStack {
+                    Image(systemName:"magnifyingglass")
+                    TextField("Song, artist or filename",text:$query).focused($focused).autocorrectionDisabled()
+                    if !query.isEmpty { Button { query = "" } label: { Image(systemName:"xmark.circle.fill") }.accessibilityLabel("Clear search") }
+                }.padding(12).background(Color.mocha,in:RoundedRectangle(cornerRadius:14))
+                if saving { ProgressView("Linking…") }
+                if let failure { Text(failure).font(.brew(14)).foregroundStyle(Color.rose) }
+                let results = matches
+                ScrollView {
+                    LazyVStack(spacing:4) {
+                        if results.isEmpty { Text("No local songs found").foregroundStyle(Color.latte).padding() }
+                        ForEach(results,id:\.id) { item in
+                            Button { choose(item,extra) } label: {
+                                HStack(spacing:12) {
+                                    Cover(song:p.catalog.lookup[item.id],radius:8).frame(width:46,height:46)
+                                    VStack(alignment:.leading,spacing:2) {
+                                        Text(item.title).font(.brew(16,"Bold")).lineLimit(1)
+                                        Text(item.artist + (item.album.isEmpty ? "" : " · " + item.album)).lineLimit(1)
+                                        Text(item.origin).lineLimit(1).truncationMode(.middle)
+                                    }.font(.brew(12)).foregroundStyle(Color.cream)
+                                    Spacer()
+                                    Image(systemName:"link").foregroundStyle(Color.rose)
+                                }.padding(.vertical,6).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }.scrollDismissesKeyboard(.interactively)
+            }
+        }.onChange(of:p.accountID) { _, _ in links.pending = [] }
+        .padding(.horizontal,18).padding(.top,26).foregroundStyle(Color.cream).tint(Color.rose)
+        .disabled(saving).interactiveDismissDisabled(saving)
+        .alert("Replace existing \(links.pending.first?.kind.rawValue ?? "link")?",isPresented:Binding(get:{ replacing != nil },set:{ if !$0 { replacing = nil } }),presenting:replacing) { item in
+            Button("Replace") { if let extra = links.pending.first { save(item,extra) } }
+            Button("Cancel",role:.cancel) {}
+        } message: { item in Text("\(item.title) · \(item.artist)\n\(item.origin)") }
+    }
+    private func choose(_ item:MyMusic.Item,_ extra:SongExtra) {
+        focused = false
+        let exists:Bool
+        switch extra.kind {
+        case .video: exists = PhoneVideos.shared.url(item.id,extra.owner) != nil
+        case .lyrics: exists = item.lyrics
+        case .cover: exists = item.cover != nil
+        }
+        if exists { replacing = item } else { save(item,extra) }
+    }
+    private func save(_ item:MyMusic.Item,_ extra:SongExtra) {
+        saving = true
+        failure = nil
+        Task {
+            defer { saving = false }
+            do {
+                try await links.link(extra,to:item.id,player:p)
+                advance()
+            } catch {
+                failure = extra.kind == .lyrics ? "Check that the JSON contains timed lyrics and is under 8 MB." : "Couldn't link this file. Check the format and free space."
+            }
+        }
+    }
+    private func advance() {
+        query = ""
+        failure = nil
+        if !links.pending.isEmpty { links.pending.removeFirst() }
     }
 }
