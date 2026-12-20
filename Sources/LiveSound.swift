@@ -42,6 +42,21 @@ enum LiveRTC {
         c.continualGatheringPolicy = .gatherOnce
         return c
     }
+    @MainActor static func monitor(_ connection:RTCPeerConnection) {
+        Task { [weak connection] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for:.seconds(5)) } catch { return }
+                guard let connection, connection.connectionState != .closed else { return }
+                connection.statistics { report in
+                    for stat in report.statistics.values where stat.type == "remote-inbound-rtp" || stat.type == "inbound-rtp" {
+                        let lost = stat.values["packetsLost"] as? NSNumber
+                        let jitter = stat.values["jitter"] as? NSNumber
+                        NSLog("Brew live %@: lost=%@ jitterSeconds=%@",stat.type,lost?.stringValue ?? "?",jitter?.stringValue ?? "?")
+                    }
+                }
+            }
+        }
+    }
     static let none = RTCMediaConstraints(mandatoryConstraints:nil,optionalConstraints:nil)
     /// Music, not a phone call: no echo cancelling, no noise removal, no automatic loudness, no low cut.
     static let music = RTCMediaConstraints(mandatoryConstraints:[
@@ -139,6 +154,7 @@ final class LiveWatch:NSObject,RTCPeerConnectionDelegate {
         guard room == rid, key == live else { return }
         guard let conn = LiveRTC.factory.peerConnection(with:cfg,constraints:LiveRTC.none,delegate:w) else { failed(); return }
         pc = conn; watch = w
+        LiveRTC.monitor(conn)
         do {
             let got = try await API.call("/api/together/\(rid)/rtc",["op":"listen"])
             guard let j = try JSONSerialization.jsonObject(with:got) as? [String:Any],
@@ -213,6 +229,7 @@ final class LiveWatch:NSObject,RTCPeerConnectionDelegate {
         guard room == rid else { return }
         guard let conn = LiveRTC.factory.peerConnection(with:cfg,constraints:LiveRTC.none,delegate:w) else { failed(); return }
         pc = conn; watch = w
+        LiveRTC.monitor(conn)
         let source = LiveRTC.factory.audioSource(with:LiveRTC.music)
         let t = LiveRTC.factory.audioTrack(with:source,trackId:"brew")
         track = t
