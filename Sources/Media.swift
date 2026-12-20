@@ -149,24 +149,27 @@ struct BrewMovie:View {
     func url(_ id:String,_ account:Int?) -> URL? {
         guard let account else { return nil }
         let file = dest(id,account)
+        let mov = file.deletingPathExtension().appendingPathExtension("mov")
+        if FileManager.default.fileExists(atPath:mov.path) { return mov }
         return FileManager.default.fileExists(atPath:file.path) ? file : nil
     }
     func unlink(_ id:String,_ account:Int) throws {
-        let file = dest(id,account)
-        if FileManager.default.fileExists(atPath:file.path) {
+        while let file = url(id,account) {
             try FileManager.default.removeItem(at:file)
             revision &+= 1
         }
     }
     func link(_ source:URL,_ id:String,_ account:Int) async throws {
-        let file = dest(id,account)
+        let ext = source.pathExtension.lowercased()
+        guard ["mov","mp4","m4v"].contains(ext) else { throw CocoaError(.fileReadCorruptFile) }
+        let file = dest(id,account).deletingPathExtension().appendingPathExtension(ext == "mov" ? "mov" : "mp4")
+        let old = url(id,account)
         try await Task.detached(priority:.utility) {
             let scoped = source.startAccessingSecurityScopedResource()
             defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-            guard source.pathExtension.lowercased() == "mp4" else { throw CocoaError(.fileReadCorruptFile) }
             let fm = FileManager.default, dir = file.deletingLastPathComponent()
             try fm.createDirectory(at:dir,withIntermediateDirectories:true)
-            let tmp = dir.appendingPathComponent(UUID().uuidString+".mp4")
+            let tmp = dir.appendingPathComponent(UUID().uuidString+"."+file.pathExtension)
             defer { try? fm.removeItem(at:tmp) }
             try fm.copyItem(at:source,to:tmp)
             let asset = AVURLAsset(url:tmp)
@@ -174,6 +177,10 @@ struct BrewMovie:View {
                   !(try await asset.loadTracks(withMediaType:.video)).isEmpty else { throw CocoaError(.fileReadCorruptFile) }
             if fm.fileExists(atPath:file.path) { _ = try fm.replaceItemAt(file,withItemAt:tmp) }
             else { try fm.moveItem(at:tmp,to:file) }
+            if let old, old != file {
+                do { try fm.removeItem(at:old) }
+                catch { try? fm.removeItem(at:file); throw error }
+            }
         }.value
         revision &+= 1
     }

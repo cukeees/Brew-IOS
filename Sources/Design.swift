@@ -1,6 +1,7 @@
 import UIKit
 import SwiftUI
 import UniformTypeIdentifiers
+import PhotosUI
 import UIKit.UIGestureRecognizerSubclass
 
 extension Color {
@@ -265,6 +266,8 @@ struct SongMenu: View {
     let song:Song
     @ObservedObject private var phoneMovies = PhoneVideos.shared
     @State private var pickMovie = false
+    @State private var showVideos = false
+    @State private var chosenMovie:PhotosPickerItem?
     @State private var movieTarget:(String,Int)?
     @State private var removing = false
     @State private var newList = false
@@ -275,10 +278,16 @@ struct SongMenu: View {
             } else {
             if let account = p.accountID, !p.guest && !p.sample {
                 let linked = phoneMovies.url(song.id,account) != nil
-                Button(linked ? "Replace music video" : "Link MP4 video",systemImage:"film") {
-                    movieTarget = (song.id,account)
-                    pickMovie = true
-                }
+                Menu {
+                    Button("Choose from Photos",systemImage:"photo.on.rectangle") {
+                        movieTarget = (song.id,account)
+                        showVideos = true
+                    }
+                    Button("Choose from Files",systemImage:"folder") {
+                        movieTarget = (song.id,account)
+                        pickMovie = true
+                    }
+                } label: { Label(linked ? "Replace music video" : "Link music video",systemImage:"film") }
                 if linked {
                     Button("Unlink video",systemImage:"link.badge.minus") {
                         do { try PhoneVideos.shared.unlink(song.id,account); p.note("Video unlinked") }
@@ -313,14 +322,20 @@ struct SongMenu: View {
             }
             }
         } label: { Glyph("more").frame(width:44,height:44).contentShape(Rectangle()) }.accessibilityLabel("More for "+song.title)
-        .fileImporter(isPresented:$pickMovie,allowedContentTypes:[.mpeg4Movie]) { result in
+        .photosPicker(isPresented:$showVideos,selection:$chosenMovie,matching:.videos,preferredItemEncoding:.current)
+        .onChange(of:chosenMovie) { _, item in
+            guard let item, let (id,account) = movieTarget, account == p.accountID else { return }
+            chosenMovie = nil
+            SongLinks.shared.pick(item,player:p,direct:id)
+        }
+        .fileImporter(isPresented:$pickMovie,allowedContentTypes:[.mpeg4Movie,.quickTimeMovie]) { result in
             guard let (id,account) = movieTarget, account == p.accountID, case .success(let file) = result else { return }
             Task {
                 do {
                     try await PhoneVideos.shared.link(file,id,account)
                     UserDefaults.standard.set(true,forKey:"brewVideo")
                     p.note("Music video linked on this iPhone")
-                } catch { p.note("Couldn't link video. Choose a playable MP4 and check free space.") }
+                } catch { p.note("Couldn't link video. Choose a playable MP4 or MOV and check free space.") }
             }
         }
         .sheet(isPresented:$newList) { NewPlaylistSheet(including:[song.id]).environmentObject(p) }

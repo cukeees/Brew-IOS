@@ -402,7 +402,7 @@ import MediaPlayer
         guard own else { return }
         let mine = MyMusic.shared
         let fresh = mine.songs + sharedSongs
-        if fresh.map(\.id) != songs.map(\.id) || fresh.map(\.hasLyrics) != songs.map(\.hasLyrics)
+        if fresh.map(\.cover) != songs.map(\.cover) || fresh.map(\.id) != songs.map(\.id) || fresh.map(\.hasLyrics) != songs.map(\.hasLyrics)
             || fresh.map({ $0.m.track ?? 0 }) != songs.map({ $0.m.track ?? 0 }) || fresh.map({ $0.m.disc ?? 0 }) != songs.map({ $0.m.disc ?? 0 }) { installTracks(fresh) }   // (build 49) album order from another device
         var dates = [String:Double](), counts = [String:Int](), hearts = [String:Double](), liked = Set<String>()
         for song in songs {

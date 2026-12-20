@@ -108,6 +108,7 @@ struct Shelf: View {
 
     private var presentedShelf: some View {
         animatedShelf
+            .modifier(SongLinkPresenter())
             .fullScreenCover(isPresented: $expanded, onDismiss: { p.showLyrics = false }) {
                 NowPlaying().environmentObject(p)
             }
