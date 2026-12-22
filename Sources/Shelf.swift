@@ -9,7 +9,6 @@ struct Shelf: View {
     @ObservedObject private var pics = PhonePictures.shared // (build 32)
     @ObservedObject private var together = Together.shared // (build 33) the session bar
     @State private var renaming:Mix?
-    @State private var deleting:Mix?
     @State private var reordering:ReorderJob?
     @SceneStorage("brewTab") private var tab = BrewTab.home // (6.4) kept when a new look redraws the app
     @State private var category = "Playlists"
@@ -39,7 +38,7 @@ struct Shelf: View {
     }
     var playlists:[CollectionCard] {
         let liked = p.songs.filter { p.likes.contains($0.id) }.sorted { p.likedAt[$0.id,default:0] > p.likedAt[$1.id,default:0] }
-        return [CollectionCard(id:"liked",name:"Liked Songs",subtitle:CollectionCard.count(liked.count),tracks:liked)] + p.mixes.map { mix in
+        return [CollectionCard(id:"liked",name:L("Liked Songs"),subtitle:CollectionCard.count(liked.count),tracks:liked)] + p.mixes.map { mix in
             let songs = mix.ids.compactMap { p.catalog.lookup[$0] }
             // the playlist's own picture (uploaded on the PC or the web) instead of its first song's cover
             var face = songs.first
@@ -88,7 +87,7 @@ struct Shelf: View {
         .overlay(alignment:.top) { Garland().offset(y:-8) }
         .overlay(alignment:.bottom) {
             if let notice = p.notice {
-                Text(notice).font(.brew(14,"Bold")).foregroundStyle(Color.ink)
+                Text(L(notice)).font(.brew(14,"Bold")).foregroundStyle(Color.ink)
                     .padding(.horizontal,16).padding(.vertical,10)
                     .background(Color.cream,in:Capsule())
                     .shadow(color:.black.opacity(0.35),radius:12,y:6)
@@ -108,10 +107,13 @@ struct Shelf: View {
 
     private var presentedShelf: some View {
         animatedShelf
+            .askHost(active: !expanded) // (1.0.1) every "Are you sure?"
             .modifier(SongLinkPresenter())
             .fullScreenCover(isPresented: $expanded, onDismiss: { p.showLyrics = false }) {
                 NowPlaying().environmentObject(p)
             }
+            .modifier(ListSheets()) // (1.0.1) shared song lists
+            .sheet(isPresented: $p.checkup) { CheckupSheet().environmentObject(p) } // (1.0.1)
             .sheet(isPresented: $news) { WhatsNew().environmentObject(p) }
             .onChange(of: p.friendsOpen) { if p.friendsOpen { p.friendsOpen = false; detail = nil; tab = .friends } } // (build 34) "Friends" anywhere goes to the tab
             .sheet(isPresented: $p.sessionOpen) { SessionSheet().environmentObject(p) }
@@ -193,6 +195,7 @@ struct Shelf: View {
         if args.contains("-songs") { tab = .library; category = "Songs" }
         if args.contains("-settings") { tab = .settings }
         if args.contains("-search") { tab = .search }
+        if args.contains("-checkup") { tab = .settings; p.checkup = true }
         if args.contains("-library") { tab = .library }
         if args.contains("-player") { p.begin(p.songs,at:0,from:"New in Brew"); expanded = true }
         #endif
@@ -209,7 +212,7 @@ struct Shelf: View {
         // From the player: tap the title for the album, the artist for the artist page.
         if key.hasPrefix("card:") {
             let id = String(key.dropFirst(5))
-            if let card = p.catalog.albums.first(where:{ $0.id == id }) ?? p.catalog.artists.first(where:{ $0.id == id }) {
+            if let card = p.catalog.albums.first(where:{ $0.id == id }) ?? p.catalog.artists.first(where:{ $0.id == id }) ?? playlists.first(where:{ $0.id == id }) {
                 expanded = false
                 if let now = detail, now.id != card.id { trail.append(now) }
                 detail = card
@@ -233,11 +236,11 @@ struct Shelf: View {
     }
     var greeting:String {
         let h = Calendar.current.component(.hour,from:Date())
-        return (h < 5 ? "up late" : h < 12 ? "morning" : h < 18 ? "afternoon" : "evening") + ", " + p.name
+        return L(h < 5 ? "up late" : h < 12 ? "morning" : h < 18 ? "afternoon" : "evening") + ", " + p.name
     }
     var header:some View {
         HStack {
-            Text(tab == .home ? greeting : tab == .upload && p.own ? "Your music" : tab.rawValue.capitalized).font(.brew(28,"ExtraBold")).tracking(-0.55).lineLimit(1).minimumScaleFactor(0.7)
+            Text(tab == .home ? greeting : L(tab == .upload && p.own ? "Your music" : tab.rawValue.capitalized)).font(.brew(28,"ExtraBold")).tracking(-0.55).lineLimit(1).minimumScaleFactor(0.7)
             Spacer()
             if tab != .settings {
                 Button { tab = .settings } label: {
@@ -261,7 +264,7 @@ struct Shelf: View {
                             else { Glyph(item.rawValue) }
                         }.symbolEffect(.bounce,value:!reduce && tab == item).foregroundStyle(tab == item ? Color.rose : .faded)
                         .overlay(alignment:.topTrailing) { if item == .friends && together.id != nil { Circle().fill(Color.rose).frame(width:8,height:8).offset(x:6,y:-3) } }
-                        Text(item == .upload && p.own ? "Add" : item.rawValue.capitalized).font(.brew(11)).foregroundStyle(tab == item ? Color.cream : .faded)
+                        Text(L(item == .upload && p.own ? "Add" : item.rawValue.capitalized)).font(.brew(11)).foregroundStyle(tab == item ? Color.cream : .faded)
                     }.frame(maxWidth:.infinity).frame(height:62).contentShape(Rectangle())
                     .background {
                         if item == tab {
@@ -354,9 +357,10 @@ struct Shelf: View {
         if p.songs.isEmpty && p.own {
             MyMusicPanel(big: true)
         } else if p.songs.isEmpty {
-            ContentUnavailableView("Nothing brewing yet", systemImage: "music.note")
+            BearEmpty(title:"Nothing brewing yet",text:"Add songs in Brew on the web or your computer, then pull down here.")
         } else {
             quickGrid
+            if !p.autoMixes.isEmpty { autoShelf(p.autoMixes) }
             // (build 34) Friends has its own tab now
             historyShelf(recent)
             Rediscover()
@@ -365,6 +369,9 @@ struct Shelf: View {
         }
     }
 
+    private func autoShelf(_ cards:[CollectionCard]) -> some View {
+        VStack(spacing:0) { SectionTitle(title:String(localized:"Made for you")); CardShelf(cards:cards,detail:$detail) }
+    }
     private var quickGrid: some View {
         let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible())]
         return LazyVGrid(columns: columns, spacing: 8) {
@@ -481,6 +488,7 @@ struct Shelf: View {
                         if !p.guest && !p.sample, card.id.hasPrefix("mix:"), let mix = p.mixes.first(where:{ "mix:" + $0.id == card.id }) {
                             Menu {
                                 Button("Rename",systemImage:"pencil") { renaming = mix }
+                                if !card.tracks.isEmpty { Button("Share as a song list",systemImage:"link") { Task { await SongLists.shared.share(mix,songs:card.tracks,player:p) } } }
                                 if card.tracks.count > 1 {   // (build 48)
                                     Button("Reorder songs",systemImage:"arrow.up.arrow.down") {
                                         let shown = card.tracks.map(\.id)
@@ -490,7 +498,9 @@ struct Shelf: View {
                                         }
                                     }
                                 }
-                                Button("Delete playlist",systemImage:"trash",role:.destructive) { deleting = mix }
+                                Button("Delete playlist",systemImage:"trash",role:.destructive) {
+                                    p.ask = Ask(title:"Delete \u{201C}\(mix.name)\u{201D}?",text:"The songs stay in your library.",button:"Delete playlist") { [p] in detail = nil; Task { await p.deletePlaylist(mix.id) } }
+                                }
                             } label: { Glyph("more").frame(width:44,height:44).contentShape(Rectangle()) }.accessibilityLabel("More for this playlist")
                         }
                         // (build 48) an album of your own files: put its songs in your order
@@ -535,9 +545,6 @@ struct Shelf: View {
         }
         .sheet(item:$renaming) { m in RenamePlaylistSheet(id:m.id,name:m.name).environmentObject(p) }
         .sheet(item:$reordering) { job in ReorderSheet(job:job) }
-        .confirmationDialog("Delete \u{201C}\(deleting?.name ?? "")\u{201D}?",isPresented:Binding(get:{ deleting != nil },set:{ if !$0 { deleting = nil } }),titleVisibility:.visible) {
-            Button("Delete playlist",role:.destructive) { if let m = deleting { detail = nil; Task { await p.deletePlaylist(m.id) } } }
-        } message: { Text("The songs stay in your library.") }
     }
     var upload:some View {
         VStack(spacing:16) {
