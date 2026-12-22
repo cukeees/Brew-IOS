@@ -4,7 +4,7 @@ import AVFoundation
 import MediaPlayer
 
 @MainActor final class Player: ObservableObject {
-    @Published var songs = [Song]() { didSet { catalog = Catalog(songs,art:artistArt) } }
+    @Published var songs = [Song]() { didSet { catalog = Catalog(songs,art:artistArt); PhoneSearch.shared.update(self) } }
     // Artist photos and album artwork chosen on the web (key → picture id).
     private var artistArt = [String:String]()
     private(set) var catalog = Catalog()
@@ -43,6 +43,10 @@ import MediaPlayer
     @Published var busy = false
     @Published var message: String?
     @Published var notice: String?
+    @Published var editing:Song?     // (1.0.1) sheets for one song, shown from the top of the app
+    @Published var lyricCard:Song?
+    @Published var checkup = false
+    @Published var ask:Ask?   // (1.0.1) the question on screen, see Ask.swift
     private var noticeTask:Task<Void,Never>?
     func note(_ text:String) {
         noticeTask?.cancel()
@@ -200,10 +204,12 @@ import MediaPlayer
     #endif
     /// (6.9 build 27) Hosting with live sound starts: the songs already queued get their audio tap too.
     func liveTaps() {
-        for item in audio.items() { LiveTap.attach(item) }
+        for item in audio.items() { LiveTap.attach(item,song:items[ObjectIdentifier(item)].flatMap { queue.indices.contains($0) ? queue[$0].id : nil }) }
         if let item = incoming?.currentItem { LiveTap.attach(item) }
         LiveTap.setCurrent(audio.currentItem)
     }
+    /// (1.0.1) a preset or Even volume was changed in Settings: heard at once, also in the song that's playing
+    func soundChanged() { BrewSound.reload(); if BrewSound.active { liveTaps() } }
     private func observeAudio() {
         observer = audio.observe(\.currentItem, options:[.new]) { [weak self] _,_ in
             Task { @MainActor in self?.syncItem() }
@@ -214,6 +220,8 @@ import MediaPlayer
     }
     init() {
         observeAudio()
+        hookVoice(); CrashReports.shared.start()
+        Task { await SignedOut.flush() }
         LiveLyrics.endAll() // Lock Screen cards from 0.6 (they can't update in the background)
         BrewRemote.handler = { [weak self] command in
             switch command {
@@ -303,7 +311,7 @@ import MediaPlayer
             Downloads.shared.offline = false
             install(data)
             restoreSession()
-            Task { await self.sendSavedPlays(); await BrewSocial.shared.flushScrobbles(owner:self.owner) }
+            Task { await self.sendSavedPlays() }
         } catch {
             // Leaving the screen or letting go of a refresh cancels the request. That is not an error.
             if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
@@ -398,11 +406,11 @@ import MediaPlayer
         installTracks(MyMusic.shared.songs + sharedSongs)
         applyOwn()
     }
-    func applyOwn() {
+    func applyOwn(changed:Bool = false) {
         guard own else { return }
         let mine = MyMusic.shared
         let fresh = mine.songs + sharedSongs
-        if fresh.map(\.cover) != songs.map(\.cover) || fresh.map(\.id) != songs.map(\.id) || fresh.map(\.hasLyrics) != songs.map(\.hasLyrics)
+        if changed || fresh.map(\.cover) != songs.map(\.cover) || fresh.map(\.id) != songs.map(\.id) || fresh.map(\.hasLyrics) != songs.map(\.hasLyrics)
             || fresh.map({ $0.m.track ?? 0 }) != songs.map({ $0.m.track ?? 0 }) || fresh.map({ $0.m.disc ?? 0 }) != songs.map({ $0.m.disc ?? 0 }) { installTracks(fresh) }   // (build 49) album order from another device
         var dates = [String:Double](), counts = [String:Int](), hearts = [String:Double](), liked = Set<String>()
         for song in songs {
@@ -453,6 +461,7 @@ import MediaPlayer
         if Together.shared.id != nil { Together.shared.leave() } // (6.10) signing out also leaves a listening session (its timer and its copies went on)
         relay.reset()
         BrewSocial.shared.signedOut()
+        PhoneSearch.shared.clear(); CoverStore.shared.drop()   // (1.0.1) nothing of this account stays in the iPhone's search
         sample = false; visitor = false; guest = false; owner = false; artistArt = [:]; sharedSongs = []; MyMusic.shared.setShared([])
         try? FileManager.default.removeItem(at:Downloads.libraryFile)
         WidgetBridge.shared.clear()
@@ -475,14 +484,17 @@ import MediaPlayer
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         try? AVAudioSession.sharedInstance().setActive(false,options:.notifyOthersOnDeactivation)
     }
+    /// (1.0.1) Signing out happens on the iPhone first and always works, also with no internet: the screen changes at once,
+    /// the login is taken off this iPhone, and cukees.com is told afterwards (again at the next start if that fails).
+    /// It used to wait for a running refresh and for the server, and any hiccup there left you signed in.
     func logout() async {
         if preview { reset(); preview = false; return }
-        // (build 44) signing out waits for a running refresh (at most 6 s) instead of silently doing nothing
-        for _ in 0..<40 where busy { try? await Task.sleep(for:.milliseconds(150)) }
-        busy = true
-        defer { busy = false }
-        do { _ = try await API.call("/api/logout",[:]); reset() }
-        catch { if (error as NSError).code == 401 { reset(); return }; message = error.localizedDescription }
+        let store = HTTPCookieStorage.shared, mine = store.cookies(for:API.root) ?? []
+        for c in mine { store.deleteCookie(c) }
+        reset()
+        guard let token = mine.first(where:{ $0.name == "brew_s" })?.value, !token.isEmpty else { return }
+        SignedOut.add(token)
+        await SignedOut.flush()
     }
     func like(_ song:Song) async {
         if song.id.hasPrefix("tog:") { return } // (build 33) the host's copy isn't in your library
@@ -547,7 +559,7 @@ import MediaPlayer
         }
         reloadUpcoming()
     }
-    private func reloadUpcoming() {
+    func reloadUpcoming() {
         stopBlend()
         guard let item = audio.currentItem else { return }
         for other in audio.items().dropFirst() { audio.remove(other) }
@@ -653,7 +665,7 @@ import MediaPlayer
                 }
             }
             items[ObjectIdentifier(item)] = i
-            if LiveTap.on { LiveTap.attach(item) } // (build 27) hosting with live sound: friends hear this song too
+            if LiveTap.on || BrewSound.active { LiveTap.attach(item,song:queue[i].id) } // (build 27) hosting with live sound: friends hear this song too
             audio.insert(item,after:audio.items().last)
         }
     }
@@ -771,7 +783,7 @@ import MediaPlayer
         if preparedFor !== next {
             stopBlend()
             let copy = AVPlayerItem(asset:next.asset)
-            if LiveTap.on { LiveTap.attach(copy) }
+            if LiveTap.on || BrewSound.active { LiveTap.attach(copy,song:queue[index+1].id) }
             let candidate = AVQueuePlayer(items:[copy])
             candidate.volume = 0
             candidate.automaticallyWaitsToMinimizeStalling = false
@@ -1044,5 +1056,27 @@ extension Player {
         if own { MyMusic.shared.deleteList(id); return }
         do { _ = try await API.call("/api/playlists/" + id,method:"DELETE") }
         catch { mixes.insert(old,at:min(i,mixes.count)); message = error.localizedDescription }
+    }
+}
+
+/// (1.0.1) Logins that were left on this iPhone but not yet ended on cukees.com. Kept in the Keychain, only until it's done.
+enum SignedOut {
+    private static let key = "brewSignedOut"
+    static func add(_ token:String) {
+        var all = list(); if !all.contains(token) { all.append(token) }
+        BrewKeychain.set(all.suffix(5).joined(separator:"\n"),for:key)
+    }
+    private static func list() -> [String] { (BrewKeychain.get(key) ?? "").split(separator:"\n").map(String.init) }
+    static func flush() async {
+        var left = [String]()
+        for token in list() {
+            var req = URLRequest(url:URL(string:"/api/logout",relativeTo:API.root)!.absoluteURL)
+            req.httpMethod = "POST"; req.httpShouldHandleCookies = false; req.timeoutInterval = 15
+            req.setValue("1",forHTTPHeaderField:"X-Brew"); req.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            req.setValue("brew_s=" + token,forHTTPHeaderField:"Cookie"); req.httpBody = Data("{}".utf8)
+            let status = ((try? await URLSession.shared.data(for:req))?.1 as? HTTPURLResponse)?.statusCode ?? 0
+            if !((200...299).contains(status) || status == 401) { left.append(token) }   // 401 = already ended
+        }
+        BrewKeychain.set(left.joined(separator:"\n"),for:key)
     }
 }

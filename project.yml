@@ -19,9 +19,12 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: Icon-midnight Icon-matcha Icon-ocean Icon-mono Icon-honey Icon-sunset Icon-arcade
+        SWIFT_EMIT_LOC_STRINGS: YES
+        LOCALIZATION_PREFERS_STRING_CATALOGS: YES
         SWIFT_OBJC_BRIDGING_HEADER: Sources/BrewBridge.h
         CURRENT_PROJECT_VERSION: 1
-        MARKETING_VERSION: "1.0"
+        MARKETING_VERSION: "1.0.1"
     info:
       path: Generated/Info.plist
       properties:
@@ -30,6 +33,24 @@ targets:
           - CFBundleURLName: com.cukees.brew
             CFBundleURLSchemes: [cukeesbrew]
         UIBackgroundModes: [audio]
+        # (1.0.1) "Open in Brew" for music and lyric files (Files, Mail, Safari, chats)
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Music
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.audio, public.mp3, public.mpeg-4-audio, org.xiph.flac, com.microsoft.waveform-audio]
+          - CFBundleTypeName: Lyrics
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.cukees.lrc]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.cukees.lrc
+            UTTypeDescription: Synced lyrics
+            UTTypeConformsTo: [public.text]
+            UTTypeTagSpecification:
+              public.filename-extension: [lrc]
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, de, pt-PT, fr, es]
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         NSLocalNetworkUsageDescription: Brew receives music from your computer over your home Wi-Fi when you choose Copy from computer. Nothing is sent to the internet.
@@ -39,7 +60,7 @@ targets:
         NSMicrophoneUsageDescription: Brew doesn't record you. When you listen together, Brew sends the music that's playing, never your microphone.
         ITSAppUsesNonExemptEncryption: false
         # (build 27) the Brew server this build talks to. For a test build against staging, change it to
-        # https://cukees-staging.saltysimonx.workers.dev and change it back before a real release.
+        # https://your-test-server.example and change it back before a real release.
         BrewServer: https://cukees.com
         NSSupportsLiveActivities: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
@@ -62,13 +83,15 @@ targets:
       - Shared
       - path: Sources/Design/brew-cup.png
         buildPhase: resources
+      - path: Sources/Localizable.xcstrings   # the widgets speak the same languages
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cukees.brew.widgets
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         CURRENT_PROJECT_VERSION: 1
-        MARKETING_VERSION: "1.0"
+        MARKETING_VERSION: "1.0.1"
         SKIP_INSTALL: YES
         APPLICATION_EXTENSION_API_ONLY: YES
     info:
@@ -83,8 +106,24 @@ targets:
       path: Generated/Widgets.entitlements
       properties:
         com.apple.security.application-groups: [group.com.cukees.brew]
+  # (1.0.1) presses the real buttons in the simulator; never part of the app
+  BrewUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [UITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cukees.brew.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TEST_TARGET_NAME: Brew
+    dependencies:
+      - target: Brew
 schemes:
   Brew:
     build:
       targets:
         Brew: all
+    test:
+      targets: [BrewUITests]

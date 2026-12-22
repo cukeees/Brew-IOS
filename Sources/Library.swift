@@ -200,7 +200,7 @@ struct Lyrics: Decodable {
 }
 enum API {
     /// (6.9 build 27) Which Brew server the app talks to: cukees.com, or for a test build the one named in project.yml
-    /// (Info.plist key BrewServer, for example https://cukees-staging.saltysimonx.workers.dev).
+    /// (Info.plist key BrewServer, for example https://your-test-server.example).
     static let root:URL = {
         if let s = Bundle.main.object(forInfoDictionaryKey:"BrewServer") as? String, s.hasPrefix("https://"), let u = URL(string:s) { return u }
         return URL(string: "https://cukees.com")!
@@ -244,7 +244,7 @@ struct CollectionCard: Identifiable {
     // What the tile shows: the picture chosen on the web, else the first song.
     var faceSong: Song? { face ?? tracks.first }
     var round: Bool { id.hasPrefix("artist:") }
-    static func count(_ n: Int) -> String { "\(n) song" + (n == 1 ? "" : "s") }
+    static func count(_ n: Int) -> String { n == 1 ? L("1 song") : String(format:L("%lld songs"),n) }
 }
 
 struct Catalog {
