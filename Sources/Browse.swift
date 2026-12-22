@@ -69,13 +69,13 @@ struct LibraryPage:View {
         }
     }
     var body:some View {
-        ScrollView(.horizontal,showsIndicators:false) {
+        ScrollViewReader { tabs in ScrollView(.horizontal,showsIndicators:false) {
             HStack(spacing:8) {
                 ForEach((p.guest || (p.own && !p.hasCloud) ? ["Playlists","Albums","Artists","Songs"] : ["Playlists","Albums","Artists","Songs","Downloads"]) + (p.sample ? [] : ["Charts"]),id:\.self) { name in
-                    Button { if category != name { Haptics.tick() }; withAnimation(.snappy(duration:0.2)) { category = name } } label: { Text(L(name)).font(.brew(14)).padding(.horizontal,14).frame(height:34).foregroundStyle(category == name ? Color.ink : .latte).background(category == name ? Color.rose : .mocha,in:Capsule()) }
+                    Button { if category != name { Haptics.tick() }; withAnimation(.snappy(duration:0.2)) { category = name } } label: { Text(L(name)).font(.brew(14)).padding(.horizontal,14).frame(height:34).foregroundStyle(category == name ? Color.ink : .latte).background(category == name ? Color.rose : .mocha,in:Capsule()) }.id(name)
                 }
             }
-        }.padding(.bottom,16)
+        }.onChange(of:category,initial:true) { withAnimation(.snappy(duration:0.25)) { tabs.scrollTo(category,anchor:.center) } } }.padding(.bottom,16)
         if category == "Playlists" {
             ForEach(playlists) { card in
                 Button { detail = card } label: {
@@ -124,7 +124,7 @@ struct LibraryPage:View {
                 }
             }
             let cards = category == "Artists" ? p.catalog.artists : albums
-            if cards.isEmpty { Text("No \(category.lowercased()) yet").foregroundStyle(Color.latte) }
+            if cards.isEmpty { BearEmpty(title:category == "Artists" ? "No artists yet" : "No albums yet",text:"They show up here as soon as you add songs.") }
             LazyVGrid(columns:[GridItem(.adaptive(minimum:136),spacing:14)],spacing:18) {
                 ForEach(cards) { card in
                     Button { detail = card } label: { Tile(song:card.faceSong,name:card.name,subtitle:card.subtitle,round:card.round) }
@@ -196,7 +196,7 @@ struct SearchPage:View {
                 }
             }
         } else if !searching && songs.isEmpty && artists.isEmpty && albums.isEmpty {
-            ContentUnavailableView.search(text:q)
+            BearEmpty(title:"Nothing found",text:"Try fewer letters, or another spelling.")
         }
     }
     func searchLyrics(_ q:String) async {
