@@ -4,6 +4,7 @@ import CoreSpotlight
 
 @main
 struct BrewApp: App {
+    @UIApplicationDelegateAdaptor(BrewDelegate.self) private var delegate // (1.1) downloads and notifications while Brew is closed
     @StateObject private var player = Player()
     // (6.3) the look: picking another one redraws every screen in its colours (the music keeps playing)
     @AppStorage(BrewLook.appliedKey) private var look = BrewLook.current.rawValue
@@ -11,7 +12,9 @@ struct BrewApp: App {
         WindowGroup {
             Root().id(look).environmentObject(player).preferredColorScheme(BrewLook.current.light ? .light : .dark)
                 .tint(.rose).font(.brew(15)).foregroundStyle(Color.cream)
+                .onAppear { BrewNotes.shared.player = player; DuelRoom.shared.player = player; if !BrewNotes.shared.pending.isEmpty { let k = BrewNotes.shared.pending; BrewNotes.shared.pending = ""; BrewNotes.shared.open(k) } }
         }
+        .backgroundTask(.appRefresh(BrewNotes.task)) { await BrewNotes.shared.check(); await MainActor.run { BrewNotes.plan() } }
     }
 }
 
@@ -152,7 +155,10 @@ struct Root: View {
             p.route = route
         }
         .task(id:phase == .active && p.signedIn && !p.visitor && !p.preview) {
-            if phase == .active && p.signedIn && !p.visitor && !p.preview { await p.followChanges() }
+            if phase == .active && p.signedIn && !p.visitor && !p.preview {
+                if BrewNotes.shared.on { Task { await BrewNotes.shared.check(quiet:true) } } // (1.1) you are here now: what is already waiting isn't news later
+                await p.followChanges()
+            }
         }
         .task(id:phase == .active && p.signedIn && !p.visitor && !p.preview) {
             if phase == .active && p.signedIn && !p.visitor && !p.preview { await p.relay.observe(p) }
@@ -178,8 +184,16 @@ struct Root: View {
                 p.note(parts.joined(separator:" · "))
             }
         }
+        // (1.1) behind another app or locked, iOS closes the live connection; while music plays Brew looks for news every few minutes
+        .task(id:phase == .background && p.signedIn && !p.visitor && !p.preview) {
+            guard phase == .background, p.signedIn, !p.visitor, !p.preview else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for:.seconds(180)) } catch { return }
+                if p.playing { await BrewNotes.shared.check() }
+            }
+        }
         // Remember the queue and position so Brew can pick up where you left off next time.
-        .onChange(of:phase) { if phase != .active { p.saveSession() } }
+        .onChange(of:phase) { if phase != .active { p.saveSession() }; if phase == .background { BrewNotes.plan() } }
         .sheet(item:$inApp) { url in InAppSafari(url:url).ignoresSafeArea() }
         .alert("Brew", isPresented: Binding(get: { p.message != nil }, set: { if !$0 { p.message = nil } })) {
             Button("OK") { p.message = nil }
