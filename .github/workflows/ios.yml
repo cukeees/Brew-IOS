@@ -95,3 +95,29 @@ jobs:
           name: Brew-preview
           path: Screens/
           if-no-files-found: error
+  # (1.1) the same app as TestFlight gets, for a real iPhone and with Discord, but not signed and not uploaded
+  device:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26.3 (the same as the TestFlight build)
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
+      - name: Prepare Brew with Discord
+        run: |
+          set -euo pipefail
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          python3 - <<'PY'
+          s = open('project.yml').read()
+          a = s.index('  BrewUITests:\n'); s = s[:a] + s[s.index('\nschemes:', a) + 1:]
+          open('BrewRelease.yml', 'w').write(s.replace('    test:\n      targets: [BrewUITests]\n', ''))
+          PY
+          python3 discord_sdk.py apply BrewRelease.yml
+          xcodegen generate --spec BrewRelease.yml
+      - name: Build for iPhone
+        run: |
+          set -euo pipefail
+          xcodebuild -quiet -project Brew.xcodeproj -scheme Brew -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO MARKETING_VERSION=1.1.0 build
+          app=build/Build/Products/Release-iphoneos/Brew.app
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :UIBackgroundModes' -c 'Print :BGTaskSchedulerPermittedIdentifiers' -c 'Print :BrewDiscordAppID' "$app/Info.plist"
+          ls "$app/Frameworks" "$app/PlugIns"

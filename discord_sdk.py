@@ -89,7 +89,7 @@ def apply(spec):
             raise SystemExit(f"discord_sdk.py: can't find {anchor.strip()!r} in {spec}")
         head = head.replace(anchor, anchor + extra if after else extra + anchor)
 
-    put("        UIBackgroundModes: [audio]\n",
+    put("        UIBackgroundModes: [audio, fetch]\n",
         f'        BrewDiscordAppID: "{app}"\n'
         "        LSApplicationQueriesSchemes: [discord]\n"
         "        NSMicrophoneUsageDescription: \"Brew never records you. Discord's sign-in kit includes voice chat, which Brew doesn't use.\"\n")
