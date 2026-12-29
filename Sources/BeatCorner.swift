@@ -108,9 +108,19 @@ enum BeatLab {
         b.frameLength = AVAudioFrameCount(beat * 4); for i in 0..<beat * 4 { d[i] = 0 }
         for k in 0..<4 { let tone = k == 0 ? 1760.0 : 1175.0; for i in 0..<min(beat,1800) { d[k * beat + i] = Float(sin(Double(i) / 44100 * tone * 2 * .pi) * exp(-Double(i) / 320) * 0.55) } }
         let e = AVAudioEngine(), n = AVAudioPlayerNode(); e.attach(n); e.connect(n,to:e.mainMixerNode,format:f)
-        guard (try? e.start()) != nil else { return }
-        n.scheduleBuffer(b,at:nil,options:.loops); n.play(); engine = e; node = n; on = true
+        engine = e; node = n; on = true
+        // starting the sound can take a moment: never while the button waits. A second try when the phone was just busy with it
+        Task { [weak self] in
+            let ok = await Task.detached(priority:.userInitiated) { () -> Bool in
+                for go in 0..<2 { if (try? e.start()) != nil { return true }; if go == 0 { try? await Task.sleep(for:.milliseconds(300)) } }
+                return false
+            }.value
+            guard let self, self.engine === e else { e.stop(); return }   // stopped again in the meantime
+            guard ok else { self.stop(); return }
+            self.click(n,b)
+        }
     }
+    private func click(_ n:AVAudioPlayerNode,_ b:AVAudioPCMBuffer) { n.scheduleBuffer(b,at:nil,options:.loops,completionHandler:nil); n.play() }
     func stop() { node?.stop(); engine?.stop(); engine = nil; node = nil; if on { on = false } }
 }
 
@@ -143,7 +153,7 @@ struct BeatCorner:View {
                 }.padding(16).background(Color.mocha,in:RoundedRectangle(cornerRadius:18))
                 if !looking && found == nil { Text("Tempo and key need the song's file on this iPhone. Tap the tempo yourself instead.").font(.brew(13)).foregroundStyle(Color.latte).multilineTextAlignment(.center) }
             }.padding(20)
-        }.foregroundStyle(Color.cream).buttonStyle(BrewPress()).background(Color.roast.ignoresSafeArea()).presentationDetents([.medium,.large]).presentationDragIndicator(.visible).tint(.rose)
+        }.foregroundStyle(Color.cream).buttonStyle(BrewPress()).background(Color.roast.ignoresSafeArea()).presentationDetents([.height(630),.large]).presentationDragIndicator(.visible).tint(.rose)
         .task(id:p.current?.id) { await look() }.onDisappear { click.stop() }
     }
     private func box<V:View>(_ t:LocalizedStringKey,@ViewBuilder _ v:() -> V) -> some View { VStack(spacing:4) { Text(t).font(.brew(13,"Bold")).foregroundStyle(Color.latte); v().frame(height:60) }.frame(maxWidth:.infinity).padding(.vertical,14).background(Color.mocha,in:RoundedRectangle(cornerRadius:18)) }
