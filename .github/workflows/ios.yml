@@ -117,7 +117,7 @@ jobs:
       - name: Build for iPhone
         run: |
           set -euo pipefail
-          xcodebuild -quiet -project Brew.xcodeproj -scheme Brew -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO MARKETING_VERSION=1.1.0 build
+          xcodebuild -quiet -project Brew.xcodeproj -scheme Brew -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO MARKETING_VERSION=1.2.0 build
           app=build/Build/Products/Release-iphoneos/Brew.app
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :UIBackgroundModes' -c 'Print :BGTaskSchedulerPermittedIdentifiers' -c 'Print :BrewDiscordAppID' "$app/Info.plist"
           ls "$app/Frameworks" "$app/PlugIns"
