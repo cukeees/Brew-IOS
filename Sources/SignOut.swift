@@ -162,6 +162,26 @@ struct SelfTest:View {
         let pic = UIGraphicsImageRenderer(size:CGSize(width:900,height:900)).image { c in UIColor.systemPink.setFill(); c.fill(CGRect(x:0,y:0,width:900,height:450)); UIColor.systemTeal.setFill(); c.fill(CGRect(x:0,y:450,width:900,height:450)) }
         guard let cut = LyricFix.filled(pic.pngData()!,CGSize(width:1600,height:520),most:420_000), let back = UIImage(data:cut), back.size == CGSize(width:1600,height:520) else { return "FAIL banner" }
         guard let c = GameColours.from(pic), c.count == 4, Set(c).count == 4 else { return "FAIL colours" }
+        // (1.2) a song goes to Recently deleted and comes back with its file; the car's pages are filled and start music
+        let mine = MyMusic.shared, was = mine.account
+        mine.open(987_654); mine.removeAll()
+        let r = await mine.add([a]); guard r.added == 1, let i = mine.saved.items.first else { return "FAIL add \(r.added) \(r.failed)" }
+        mine.remove([i.id]); guard mine.saved.items.isEmpty, mine.trash.count == 1, let g = mine.trash.first, g.left == 30 else { return "FAIL trash \(mine.trash.count)" }
+        guard case .back = mine.bring(g), mine.trash.isEmpty, let f = mine.file(i.id), (try? Data(contentsOf:f)) == (try? Data(contentsOf:a)) else { return "FAIL back" }
+        mine.remove([i.id]); mine.burnAll(); guard mine.trash.isEmpty, mine.file(i.id) == nil else { return "FAIL burn" }
+        let l = mine.newList("Test",ids:[]); mine.bringList(MyMusic.PlaylistEntry(id:l.id,name:"Test",fps:["t:1"],at:1,made:1)); mine.deleteList(mine.saved.lists.last!.id)
+        guard mine.trash.first?.list?.name == "Test" else { return "FAIL list" }
+        mine.removeAll(); if was >= 0 { mine.open(was) } else { mine.close() }
+        let car = CarMenu(nil,Player.main); car.fill()
+        guard car.home.sections.count >= 2, car.lists.sections.first?.items.count ?? 0 >= 1, !car.albums.sections.isEmpty, !car.artists.sections.isEmpty else { return "FAIL car \(car.home.sections.count) \(car.lists.sections.count)" }
+        car.play(Player.main.songs,2,"Car"); guard Player.main.current?.id == Player.main.songs[2].id else { return "FAIL car play" }
+        Player.main.pauseForHandoff()
+        // the Beat corner: 100 beats a minute over an A minor chord
+        var beat = [Float](repeating:0,count:11025 * 40), seed:UInt32 = 7
+        for i in beat.indices { let t = Double(i) / 11025; for f in [110,220,261.63,329.63] { beat[i] += Float(0.05 * sin(2 * .pi * f * t)) } }
+        for k in 0..<60 { let s = Int(Double(k) * 0.6 * 11025); for i in 0..<1500 where s + i < beat.count { seed = seed &* 1_664_525 &+ 1_013_904_223; let noise = Double(seed >> 16) / 32768 - 1, e = exp(-Double(i) / 250); beat[s + i] += Float(k % 2 == 0 ? sin(2 * .pi * 60 * Double(i) / 11025) * e : noise * 0.5 * e) } }
+        let speed = BeatLab.tempo(beat) ?? 0, tone = BeatLab.key(beat)
+        guard speed == 100, tone?.0 == "A minor", tone?.1 == "8A" else { return "FAIL beat \(speed) \(tone?.0 ?? "-")" }
         return "ok, second song after \(String(format:"%.2f",changed)) s at \(String(format:"%.2f",at))"
     }
 }

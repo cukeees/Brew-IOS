@@ -19,6 +19,11 @@ import UIKit
         p.seek(range!.lowerBound)
         if !p.playing { p.toggle() }
     }
+    /// (1.2) a part of the song, from the Beat corner
+    func part(_ p:Player,from:Double,to:Double) {
+        guard let id = p.current?.id, to > from + 0.2 else { return }
+        song = id; range = max(0,from)...to; lines = nil; Haptics.tap(0.6); p.seek(max(0,from)); if !p.playing { p.toggle() }
+    }
     func stop(_ p:Player?) {
         guard range != nil else { return }
         range = nil; lines = nil; song = ""
@@ -167,15 +172,19 @@ struct WhatsNew:View {
     private var items:[(String,LocalizedStringKey,LocalizedStringKey)] {
         if update {
             return [
-                ("character.cursor.ibeam","Fix lyrics","In the lyrics: tap the pen, or hold a line. Change a word, move a line, or remove wrong lyrics."),
-                ("infinity","No silence between songs","Brew skips silence at the start and end of a song."),
-                ("person.crop.square","Your own banner","Your picture, banner, animal and pinned songs: Friends → Customize. Profile pictures can move."),
-                ("checkmark.circle.fill","Several songs at once","••• → Select, then play, like, add or remove them together."),
+                ("ipad.and.iphone","Brew on the iPad","A sidebar with your playlists, and the lyrics next to the song."),
+                ("questionmark.circle.fill","Guess the song","One second of your own music, four titles. On the Home page."),
                 ("gamecontroller.fill","A better rhythm game","The line being sung lights up as you hit it. After a song you see if you tap early or late, and one tap fixes it."),
-                ("bubble.left.and.bubble.right.fill","Join the Discord","The server is one tap away: in Friends and in Settings."),
+                ("character.cursor.ibeam","Fix lyrics","In the lyrics: tap the pen, or hold a line. Change a word, move a line, or remove wrong lyrics."),
+                ("wand.and.stars","Playlists that fill themselves","Library → Playlists → Smart playlist. Or make one from a file, and drag them into your own order."),
+                ("arrowshape.up.fill","What plays next?","In a listening session everybody votes, or wishes a song."),
+                ("lock.fill","Lyrics that fit the Lock Screen","Long lines come in pieces, each when it's sung."),
+                ("trash.fill","Recently deleted","Songs and playlists you delete wait 30 days in Settings."),
+                ("person.crop.square","Your own banner","Your picture, banner, animal and pinned songs: Friends → Customize. Profile pictures can move."),
+                ("infinity","No silence between songs","Brew skips silence at the start and end of a song."),
+                ("checkmark.circle.fill","Several songs at once","••• → Select, then play, like, add or remove them together."),
                 ("slider.vertical.3","Your own sound","Settings → Sound → My own: five sliders."),
-                ("photo.fill","Covers for bear","/np on Discord shows the cover from your iPhone. You can hide it per song."),
-                ("laptopcomputer.and.iphone","Where you're signed in","Settings → Account lists your devices and signs them out.")
+                ("bubble.left.and.bubble.right.fill","Join the Discord","The server is one tap away: in Friends and in Settings.")
             ]
         }
         var list:[(String,LocalizedStringKey,LocalizedStringKey)] = [

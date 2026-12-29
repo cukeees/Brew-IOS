@@ -21,12 +21,29 @@ def load_profile(root, stem, bundle):
     return team,uuid,{hashlib.sha1(c).hexdigest().upper() for c in p["DeveloperCertificates"]},rights
 
 GROUP = "group.com.cukees.brew"
+CAR = "com.apple.developer.carplay-audio"
+
+def carplay(project, rights):
+    """CarPlay goes in only when Apple has allowed it for this app (the profile then carries the entitlement)."""
+    line = "        " + CAR + ": true\n"
+    if project.count(line) != 1:
+        raise ValueError("Missing CarPlay line in project.yml")
+    if rights.get(CAR):
+        print("CarPlay is in this build.")
+        return project
+    print("::warning::Apple hasn't allowed CarPlay for this profile yet. Building without the car screen.")
+    a = project.index("        UIApplicationSceneManifest:\n"); b = project.index("        UIApplicationSceneManifest~ipad:\n")
+    project = project[:a] + "        UIApplicationSceneManifest:\n          UIApplicationSupportsMultipleScenes: false\n          UISceneConfigurations: {}\n" + project[b:]
+    return project.replace(line, "")
 
 def groups(project, rights, path, name):
     """Keep the shared App Group (widgets with your music) only if the profile has it; otherwise build without it."""
     if GROUP in rights.get("com.apple.security.application-groups", []):
         return project
-    block = "    entitlements:\n      path: " + path + "\n      properties:\n        com.apple.security.application-groups: [" + GROUP + "]\n"
+    line = "        com.apple.security.application-groups: [" + GROUP + "]\n"
+    block = "    entitlements:\n      path: " + path + "\n      properties:\n" + line
+    if project.count(block + "        " + CAR + ": true\n") == 1:
+        return project.replace(block, block.replace(line, ""))   # CarPlay stays
     if project.count(block) != 1:
         raise ValueError("Missing App Group block for " + name)
     print(f"::warning::The {name} profile has no App Group {GROUP}. Building without it: the music widgets will show 'Open Brew'. See BREW-IOS-0.7.1.md, part 4.")
@@ -41,6 +58,7 @@ def prepare(root,with_widgets):
         raise ValueError("The test target is still in the release project")
     bundle = "com.cukees.brew"
     team,uuid,prints,rights = load_profile(root,"profile",bundle)
+    project = carplay(project,rights)
     project = groups(project,rights,"Generated/Brew.entitlements","Brew")
     ids = {bundle:uuid}
     if with_widgets:

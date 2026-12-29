@@ -25,54 +25,25 @@ struct NowPlaying: View {
     @State private var queueTitle = ""
     @AppStorage("brewVinyl") private var vinyl = false
     @State private var nightstand = false
+    @State private var beats = false
+    @Environment(\.horizontalSizeClass) private var width
     var body:some View {
         ZStack {
             Color.roast.ignoresSafeArea()
             if let t = p.current {
                 ZStack { background(t).id(t.cover ?? t.id).transition(.opacity) }
                     .animation(reduce ? nil : .easeInOut(duration:0.45),value:t.cover)
-                VStack(spacing:6) {
-                    HStack {
-                        Button { dismiss() } label: { Glyph("chevDown").frame(width:44,height:44) }.accessibilityLabel("Close")
-                        VStack(spacing:1) {
-                            Text("Playing from").font(.brew(11)).foregroundStyle(Color.veil.opacity(0.7))
-                            Text(L(p.source)).font(.brew(13,"Bold")).lineLimit(1)
-                        }.frame(maxWidth:.infinity)
-                        SongMenu(song:t)
-                    }.padding(.horizontal,-10).contentShape(Rectangle()).simultaneousGesture(pullDown)
-                    if together.id != nil { // (build 33) the session, one tap away in the full player too
-                        Button { session = true } label: {
-                            HStack(spacing:8) {
-                                SessionFaces(size:24,max:4)
-                                Image(systemName:"person.2.wave.2.fill").font(.system(size:12,weight:.bold))
-                                Text(together.host ? "You're hosting" : together.hostName.isEmpty ? "Listening together" : "Listening with @\(together.hostName)").font(.brew(13,"ExtraBold")).lineLimit(1)
-                                Image(systemName:"chevron.up").font(.system(size:10,weight:.bold))
-                            }.foregroundStyle(Color.ink).padding(.leading,5).padding(.trailing,14).frame(height:34).background(Color.rose,in:Capsule())
-                        }.sheet(isPresented:$session) { SessionSheet().environmentObject(p) }
+                // (1.2) an iPad on its side: the song on the left, its lyrics or the queue on the right
+                if width == .regular {
+                    GeometryReader { g in
+                        if g.size.width > g.size.height && g.size.width > 900 {
+                            HStack(spacing:26) {
+                                songPage(t,side:true).frame(maxWidth:min(520,g.size.width * 0.44))
+                                Group { if mode == 2 { QueuePage() } else { LyricView(song:t,progress:p.progress).id(t.id) } }.frame(maxWidth:.infinity,maxHeight:.infinity).padding(.top,18).padding(.trailing,30)
+                            }
+                        } else { songPage(t,side:false).frame(maxWidth:720).frame(maxWidth:.infinity) }
                     }
-                    if mode == 1 { HStack { TrackLabel(song:t); Heart(song:t) } }
-                    mainPanel(t)
-                    if mode == 0 {
-                        HStack {
-                            VStack(alignment:.leading,spacing:2) {
-                                // Tap the title for its album, the artist for the artist page.
-                                Button { open(albumOf(t) ?? artistOf(t)) } label: {
-                                    SongTitle(song:t).font(.brew(22,"ExtraBold")).tracking(-0.22).contentTransition(.interpolate)
-                                }.buttonStyle(BrewPress()).foregroundStyle(Color.cream)
-                                Button { open(artistOf(t)) } label: {
-                                    Text(t.artist).font(.brew(16,"Regular")).foregroundStyle(Color.veil.opacity(0.72))
-                                }.buttonStyle(BrewPress())
-                                if let q = p.quality, q.id == t.id { QualityLine(quality:q).transition(.opacity) }
-                            }.lineLimit(1)
-                            Spacer()
-                            SpeakerButton().frame(width:40,height:44)
-                            Heart(song:t)
-                        }.padding(.top,8).animation(reduce ? nil : .easeOut(duration:0.23),value:t.id)
-                    }
-                    BrewSeek(progress:p.progress).id(t.id)
-                    controls
-                    footer
-                }.padding(.horizontal,22).padding(.bottom,8)
+                } else { songPage(t,side:false) }
             }
         }.buttonStyle(BrewPress()).foregroundStyle(Color.cream)
             .offset(y:reduce ? 0 : pull)
@@ -107,6 +78,50 @@ struct NowPlaying: View {
                 if p.preview && ProcessInfo.processInfo.arguments.contains("-queue") { mode = 2 }
                 #endif
             }
+    }
+    private func songPage(_ t:Song,side:Bool) -> some View {
+                VStack(spacing:6) {
+                    HStack {
+                        Button { dismiss() } label: { Glyph("chevDown").frame(width:44,height:44) }.accessibilityLabel("Close")
+                        VStack(spacing:1) {
+                            Text("Playing from").font(.brew(11)).foregroundStyle(Color.veil.opacity(0.7))
+                            Text(L(p.source)).font(.brew(13,"Bold")).lineLimit(1)
+                        }.frame(maxWidth:.infinity)
+                        SongMenu(song:t)
+                    }.padding(.horizontal,-10).contentShape(Rectangle()).simultaneousGesture(pullDown)
+                    if together.id != nil { // (build 33) the session, one tap away in the full player too
+                        Button { session = true } label: {
+                            HStack(spacing:8) {
+                                SessionFaces(size:24,max:4)
+                                Image(systemName:"person.2.wave.2.fill").font(.system(size:12,weight:.bold))
+                                Text(together.host ? "You're hosting" : together.hostName.isEmpty ? "Listening together" : "Listening with @\(together.hostName)").font(.brew(13,"ExtraBold")).lineLimit(1)
+                                Image(systemName:"chevron.up").font(.system(size:10,weight:.bold))
+                            }.foregroundStyle(Color.ink).padding(.leading,5).padding(.trailing,14).frame(height:34).background(Color.rose,in:Capsule())
+                        }.sheet(isPresented:$session) { SessionSheet().environmentObject(p) }
+                    }
+                    if mode == 1 && !side { HStack { TrackLabel(song:t); Heart(song:t) } }
+                    if side { Spacer(minLength:0); media(t).frame(maxWidth:.infinity).animation(reduce ? nil : .easeInOut(duration:0.22),value:t.id); Spacer(minLength:0) } else { mainPanel(t) }
+                    if mode == 0 || side {
+                        HStack {
+                            VStack(alignment:.leading,spacing:2) {
+                                // Tap the title for its album, the artist for the artist page.
+                                Button { open(albumOf(t) ?? artistOf(t)) } label: {
+                                    SongTitle(song:t).font(.brew(22,"ExtraBold")).tracking(-0.22).contentTransition(.interpolate)
+                                }.buttonStyle(BrewPress()).foregroundStyle(Color.cream)
+                                Button { open(artistOf(t)) } label: {
+                                    Text(t.artist).font(.brew(16,"Regular")).foregroundStyle(Color.veil.opacity(0.72))
+                                }.buttonStyle(BrewPress())
+                                if let q = p.quality, q.id == t.id { QualityLine(quality:q).transition(.opacity) }
+                            }.lineLimit(1)
+                            Spacer()
+                            SpeakerButton().frame(width:40,height:44)
+                            Heart(song:t)
+                        }.padding(.top,8).animation(reduce ? nil : .easeOut(duration:0.23),value:t.id)
+                    }
+                    BrewSeek(progress:p.progress).id(t.id)
+                    controls
+                    footer
+                }.padding(.horizontal,22).padding(.bottom,8)
     }
     private func albumOf(_ t:Song) -> String? {
         p.catalog.albums.first { card in card.tracks.contains { $0.id == t.id } }?.id
@@ -201,7 +216,9 @@ struct NowPlaying: View {
                 ForEach([Float(0.75),1,1.25,1.5,1.75,2],id:\.self) { value in
                     Button(String(format:"%gx",value)) { p.changeSpeed(value) }
                 }
-            } label: { Text(String(format:"%gx",p.speed)).font(.brew(14,"ExtraBold")).frame(minWidth:44,minHeight:44) }
+                Divider(); Button("Beat corner",systemImage:"metronome") { beats = true } // (1.2)
+            } label: { Text(String(format:"%gx",p.speed)).font(.brew(14,"ExtraBold")).frame(minWidth:44,minHeight:44) }.accessibilityIdentifier("Speed")
+                .sheet(isPresented:$beats) { BeatCorner().environmentObject(p) }
             Spacer()
             Button { queueTitle = "Queue · "+p.source; saveQueue = true } label: {
                 Image(systemName:"text.badge.plus").frame(width:44,height:44)
@@ -283,6 +300,7 @@ struct LyricView: View {
     @AppStorage("brewLyricMeaning") private var wantMeaning = true
     @State private var meaning = [Int:String]()
     @State private var foreign = false
+    @Environment(\.horizontalSizeClass) private var width
     private func adjust(_ delta:Double) {
         offsetAdjust = max(-10,min(10,((offsetAdjust + delta)*10).rounded()/10))
         UserDefaults.standard.set(offsetAdjust,forKey:"lyric-offset-"+song.id)
@@ -343,7 +361,7 @@ struct LyricView: View {
     private func row(_ i:Int, active:Int?, offset:Double) -> some View {
         let current = active == i
         let past = i < (active ?? -1)
-        let size = CGFloat(lyricSize) * (lines[i].backgroundVocal ? 0.72 : 1.0)
+        let size = CGFloat(lyricSize) * (lines[i].backgroundVocal ? 0.72 : 1.0) * (width == .regular ? 1.2 : 1)
         let item = ink[i]
         let clock = progress.time - offset
         return Button {

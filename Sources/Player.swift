@@ -79,6 +79,8 @@ import MediaPlayer
     @Published private(set) var quality:FileQuality?
     private var qualities = [String:FileQuality]()
     private var qualityTask:Task<Void,Never>?
+    /// (1.2) the one player, also when the car, a button in Control Center or Siri starts Brew without a window
+    static let main = Player()
     @Published var current: Song? = nil {
         didSet {
             guard oldValue?.id != current?.id || oldValue?.cover != current?.cover else { return }
@@ -197,7 +199,7 @@ import MediaPlayer
         }
         if ProcessInfo.processInfo.arguments.contains("-video") { songs[0].video = "preview" }
         songs[0].hasLyrics = true
-        mixes = [Mix(id: "demo", name: "Late nights", ids: ["2","1","4"])]
+        mixes = [Mix(id: "demo", name: "Late nights", ids: ["2","1","4"]),Mix(id: "demo2", name: "First coffee", ids: ["3","5"])]
         likes = ["0","4"]
         recent = ["1":9,"3":8,"2":5,"4":4]
         name = "Simo"; guest = false
@@ -229,6 +231,7 @@ import MediaPlayer
             switch command {
             case "toggle": self?.toggle()
             case "next": self?.next()
+            case "liked","shuffle","recent": Task { _ = await BrewVoice.start?(command) } // (1.2) Control Center
             default: break
             }
         }
@@ -394,7 +397,7 @@ import MediaPlayer
                 hearts[state.id] = state.likedAt
             }
             recent = dates; plays = counts; likedAt = hearts
-            mixes = data.playlists
+            mixes = inMyOrder(data.playlists)
             likes = Set(data.state.filter(\.liked).map(\.id))
             signedIn = true
             widgetsRecent()
@@ -439,7 +442,7 @@ import MediaPlayer
             if m.lk { liked.insert(song.id); hearts[song.id] = m.la }
         }
         recent = dates; plays = counts; likedAt = hearts; likes = liked
-        mixes = mine.mixes
+        mixes = inMyOrder(mine.mixes)
     }
     // Home Screen widgets: what's playing and the last songs you heard.
     func widgets() {
@@ -550,6 +553,7 @@ import MediaPlayer
     /// (build 33) the Friends screen, opened from anywhere (one sheet at the top of the app, so it always opens)
     @Published var friendsOpen = false
     @Published var sessionOpen = false
+    @Published var library:LibrarySheet? // (1.2)
     /// (build 39) "Copy from computer" is shown from the top of the app, so it stays open whatever the page under it does
     @Published var recapOpen = false // (build 44) the recap opens from one place (Shelf), whoever asks
     @Published var wifiOpen = false
@@ -595,6 +599,16 @@ import MediaPlayer
         queue.insert(song, at:index+1)
         if !shuffled { original = queue } else if let i = original.firstIndex(where: { $0.id == current?.id }) { original.insert(song,at:i+1) }
         queuedAhead += 1
+        reloadUpcoming()
+    }
+    /// (1.2) the song most people in the session want: right after this one, in place of the last winner
+    func putNext(_ s:Song,insteadOf old:String?) {
+        guard audio.currentItem != nil, index < queue.count else { return }
+        var ahead = Array(queue.dropFirst(index + 1))
+        if let old, ahead.first?.id == old { ahead.removeFirst() }
+        if let i = ahead.firstIndex(where:{ $0.id == s.id }) { ahead.remove(at:i) }
+        queue = Array(queue.prefix(index + 1)) + [s] + ahead
+        if !shuffled { original = queue }
         reloadUpcoming()
     }
     func editUpcoming(_ i:Int,moveTo target:Int?) {
@@ -926,13 +940,9 @@ import MediaPlayer
             guard let data = fetched,
                   let model = (try? JSONDecoder().decode(Lyrics.self,from:data))?.model,
                   model.synced == true, !Task.isCancelled else { return }
-            let lines:[(start:Double,text:String)] = model.lines.compactMap { line in
-                guard let start = line.start else { return nil }
-                let text = line.text.trimmingCharacters(in:.whitespacesAndNewlines)
-                return (start:start,text:text.isEmpty ? "♪" : text)
-            }
+            let lines = LockLines.make(model.lines)   // (1.2) long lines in pieces that fit
             guard let self, self.liveSong == id else { return }
-            self.liveLines = lines.sorted { $0.start < $1.start }
+            self.liveLines = lines
             self.liveUpdate()
         }
     }

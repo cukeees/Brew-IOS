@@ -9,6 +9,19 @@ final class BrewUITests:XCTestCase {
     private func shot(_ name:String) { let a = XCTAttachment(screenshot:XCUIScreen.main.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a) }
     private func find(_ app:XCUIApplication,_ e:XCUIElement,swipes:Int = 14) { for _ in 0..<swipes where !(e.exists && e.isHittable) { app.swipeUp(velocity:.slow) } }
 
+    /// taps, and waits for what should come. Says so in the log when it needed a second tap
+    @discardableResult private func press(_ e:XCUIElement,_ comes:XCUIElement,_ wait:Double = 12) -> Bool {
+        let t = Date(); e.tap(); if comes.waitForExistence(timeout:wait) { print("Test Case came after \(String(format:"%.1f",Date().timeIntervalSince(t))) s: \(comes)"); return true }
+        shot("Stuck"); print("Test Case SECOND TAP needed: \(comes)"); e.tap(); return comes.waitForExistence(timeout:wait)
+    }
+
+    /// drags a handle over another one. The simulator sometimes drops the finger too early, so up to three times
+    private func drag(_ a:XCUIElement,over b:XCUIElement) -> Bool {
+        sleep(1)
+        for n in 1...3 { a.press(forDuration:0.6 + Double(n) * 0.3,thenDragTo:b,withVelocity:.slow,thenHoldForDuration:0.6); sleep(1); if a.frame.minY < b.frame.minY { print("Test Case dragged at try \(n)"); return true } }
+        return false
+    }
+
     // (1.2) Signing out for real, against a pretend cukees.com inside the app that answers slowly: a refresh is on its way when
     // the button is pressed. Its answer used to sign you in again.
     func testSignOutStaysSignedOut() {
@@ -102,6 +115,60 @@ final class BrewUITests:XCTestCase {
         XCTAssertTrue(app.staticTexts["Add a friend"].waitForExistence(timeout:30)); shot("Friends")
         let there = app.descendants(matching:.any)["DiscordServer"].firstMatch
         find(app,there,swipes:6); XCTAssertTrue(there.isHittable); shot("DiscordFriends")
+    }
+    func testGuessTheSong() { // (1.2) one whole question, and more of the song
+        let app = start(["-guess"]), go = app.buttons["Start"].firstMatch
+        XCTAssertTrue(go.waitForExistence(timeout:20)); shot("Guess")
+        let option = app.buttons["GuessOption"].firstMatch
+        XCTAssertTrue(press(go,option)); XCTAssertEqual(app.buttons.matching(identifier:"GuessOption").count,4)
+        app.buttons["Hear 3 seconds"].firstMatch.tap(); shot("GuessAsk"); option.tap(); sleep(1); shot("GuessTold")
+        app.buttons["Next song"].firstMatch.tap(); XCTAssertTrue(app.staticTexts["2 / 10"].waitForExistence(timeout:4))
+        app.buttons["Close"].firstMatch.tap(); XCTAssertTrue(option.waitForNonExistence(timeout:4))
+    }
+    func testSmartPlaylistAndImport() { // (1.2) make one by a rule, open it, and a playlist from pasted lines
+        let app = start(["-library"]); let new = app.buttons["NewSmart"].firstMatch
+        find(app,new)
+        let name = app.textFields["SmartName"].firstMatch; XCTAssertTrue(press(new,name)); name.tap()
+        let hint = app.buttons["Continue"].firstMatch; if hint.waitForExistence(timeout:3) { hint.tap(); sleep(1) }
+        name.typeText("Only Simo"); app.textFields["SmartWords"].firstMatch.tap(); app.textFields["SmartWords"].firstMatch.typeText("simo"); sleep(1); shot("Smart")
+        app.buttons["Save"].firstMatch.tap()
+        let made = app.staticTexts["Only Simo"].firstMatch; XCTAssertTrue(made.waitForExistence(timeout:5)); shot("Library"); made.tap()
+        XCTAssertTrue(app.staticTexts["After Hours"].firstMatch.waitForExistence(timeout:4)); shot("SmartOpen"); app.buttons["Back"].firstMatch.tap()
+        let bring = app.buttons["ImportList"].firstMatch; find(app,bring); bring.tap()
+        let text = app.textViews["ImportText"].firstMatch; XCTAssertTrue(text.waitForExistence(timeout:5)); text.tap(); text.typeText("Bear - Coffee Break\nCookie - Pink Skies\nNobody - Not Mine")
+        let found = app.staticTexts["ImportFound"].firstMatch; XCTAssertTrue(found.waitForExistence(timeout:5)); XCTAssertEqual(found.label,"2 of 3 songs found"); shot("Import")
+        app.buttons["Create"].firstMatch.tap(); XCTAssertTrue(text.waitForNonExistence(timeout:5))
+    }
+    func testBeatCorner() { // (1.2) hidden in the speed menu
+        let app = start(["-player"]); let speed = app.buttons["Speed"].firstMatch
+        XCTAssertTrue(speed.waitForExistence(timeout:20)); speed.tap(); app.buttons["Beat corner"].firstMatch.tap()
+        let click = app.buttons["Metronome"].firstMatch; XCTAssertTrue(click.waitForExistence(timeout:5)); sleep(3); shot("BeatCorner")
+        click.tap(); let off = app.buttons["Stop the metronome"].firstMatch; XCTAssertTrue(off.waitForExistence(timeout:3)); off.tap()
+        app.swipeUp(); app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Loop 4'")).firstMatch.tap(); XCTAssertTrue(app.buttons["Stop the loop"].waitForExistence(timeout:3)); shot("BeatLoop"); app.buttons["Stop the loop"].firstMatch.tap()
+    }
+    func testReorder() { // (1.2) real drags: songs inside a playlist, and the playlists themselves; the new order stays
+        let app = start(["-library"])
+        app.staticTexts["Late nights"].firstMatch.tap()
+        let more = app.buttons["More for this playlist"].firstMatch; XCTAssertTrue(more.waitForExistence(timeout:8)); more.tap(); app.buttons["Reorder songs"].firstMatch.tap()
+        func handle(_ n:String) -> XCUIElement { app.buttons.matching(NSPredicate(format:"label BEGINSWITH 'Reorder' AND label CONTAINS %@",n)).firstMatch }
+        let last = handle("Window Seat"), first = handle("Pink Skies"); XCTAssertTrue(last.waitForExistence(timeout:5)); shot("ReorderBefore")
+        XCTAssertTrue(drag(last,over:first)); shot("ReorderAfter"); app.buttons["Done"].firstMatch.tap()
+        let a = app.staticTexts["Window Seat"].firstMatch, b = app.staticTexts["Pink Skies"].firstMatch
+        XCTAssertTrue(a.waitForExistence(timeout:5)); sleep(1); XCTAssertLessThan(a.frame.minY,b.frame.minY,"the song moved up"); shot("Reordered")
+        app.buttons["Back"].firstMatch.tap(); let lists = app.buttons["OrderLists"].firstMatch; find(app,lists); lists.tap()
+        let two = handle("First coffee"); XCTAssertTrue(two.waitForExistence(timeout:5)); XCTAssertTrue(drag(two,over:handle("Late nights"))); shot("ReorderLists"); app.buttons["Done"].firstMatch.tap(); sleep(1)
+        let c = app.staticTexts["First coffee"].firstMatch, d = app.staticTexts["Late nights"].firstMatch
+        for _ in 0..<4 where !d.isHittable { app.swipeDown() }
+        XCTAssertLessThan(c.frame.minY,d.frame.minY,"the playlist moved up")
+    }
+    func testPad() throws { // (1.2) only on an iPad: both ways up, the sidebar, the player with lyrics beside it
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        var app = start(); XCTAssertTrue(app.buttons["Side-home"].waitForExistence(timeout:20)); sleep(2); shot("Pad-Home")
+        XCTAssertTrue(press(app.buttons["Side-library"],app.buttons["OrderLists"].firstMatch)); sleep(1); shot("Pad-Library"); app.buttons["Side-settings"].tap(); sleep(1); shot("Pad-Settings"); app.terminate()
+        app = start(["-player"]); sleep(5); shot("Pad-Player"); XCUIDevice.shared.orientation = .portrait; sleep(2); shot("Pad-Player-Up"); app.terminate()
+        app = start(["-game"]); XCTAssertTrue(app.buttons["Start"].firstMatch.waitForExistence(timeout:20)); shot("Pad-Game"); app.terminate()
+        app = start(); sleep(4); shot("Pad-Home-Up")
     }
     func testLibraryCheckOpensAndCloses() {
         let app = start(["-checkup"])
